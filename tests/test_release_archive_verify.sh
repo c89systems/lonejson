@@ -661,6 +661,8 @@ EOF
 
 # Exercise the SDK producer with this already-compiled fixture. Stripping must
 # normalize the static archive's internal headers as well as the outer tar.
+produced_version=0.51.0
+produced_name="liblonejson-$produced_version-x86_64-linux-gnu"
 mkdir -p "$tmp_dir/scripts" "$tmp_dir/cmake" "$tmp_dir/tools/lifecycle/scripts"
 cp "$repo_root/scripts/"{archive_release_tree,require_build_workspace,discover_target_tools,cpkt-toolchains,cpkt-native-apple,require_cache_path}.sh "$tmp_dir/scripts/"
 cp "$repo_root/tools/lifecycle/scripts/"*.sh "$tmp_dir/tools/lifecycle/scripts/"
@@ -673,22 +675,58 @@ EOF
 for mask in 022 077; do
   (umask "$mask"; cmake -D "LONEJSON_ROOT=$tmp_dir" \
     -D "LONEJSON_BINARY_DIR=$build_root/x86_64-linux-gnu-release" \
-    -D LONEJSON_VERSION=9.9.9 -D LONEJSON_TARGET_ID=x86_64-linux-gnu \
+    -D "LONEJSON_VERSION=$produced_version" -D LONEJSON_TARGET_ID=x86_64-linux-gnu \
+    -D LONEJSON_ABI_VERSION=29 -D CMAKE_SIZEOF_VOID_P=8 \
     -D LONEJSON_SHARED_LIB_NAME=liblonejson.so -D LONEJSON_STATIC_LIB_NAME=liblonejson.a \
     -D LONEJSON_BUILD_WITH_CURL=ON -D LONEJSON_BUILD_WITH_OPENSSL=ON \
     -D LONEJSON_BUILD_WITH_JWT=ON -D LONEJSON_BUILD_WITH_OIDC=ON \
     -P "$repo_root/cmake/package_archive.cmake")
-  cp "$dist_dir/liblonejson-9.9.9-x86_64-linux-gnu.tar.gz" "$tmp_dir/produced-$mask.tar.gz"
+  cp "$dist_dir/$produced_name.tar.gz" "$tmp_dir/produced-$mask.tar.gz"
 done
 cmp "$tmp_dir/produced-022.tar.gz" "$tmp_dir/produced-077.tar.gz" || {
   printf 'SDK producer changed shipped bytes with staging metadata\n' >&2; exit 1;
 }
-mkdir -p "$tmp_dir/produced-docs"
-tar -xzf "$tmp_dir/produced-022.tar.gz" -C "$tmp_dir/produced-docs" \
-  liblonejson-9.9.9-x86_64-linux-gnu/share/doc/liblonejson/docs
+mkdir -p "$tmp_dir/produced" "$tmp_dir/version-probe"
+tar -xzf "$tmp_dir/produced-022.tar.gz" -C "$tmp_dir/produced"
+produced_sdk="$tmp_dir/produced/$produced_name"
 for doc in "$repo_root"/docs/*.md; do
-  cmp "$doc" "$tmp_dir/produced-docs/liblonejson-9.9.9-x86_64-linux-gnu/share/doc/liblonejson/docs/${doc##*/}"
+  cmp "$doc" "$produced_sdk/share/doc/liblonejson/docs/${doc##*/}"
 done
+
+cat >"$tmp_dir/version-probe/CMakeLists.txt" <<'EOF'
+cmake_minimum_required(VERSION 3.21)
+project(lonejson_version_probe NONE)
+
+function(check_version expected)
+  find_package(lonejson ${ARGN} CONFIG QUIET PATHS "${sdk}" NO_DEFAULT_PATH)
+  if(expected AND NOT lonejson_FOUND)
+    message(FATAL_ERROR "SDK rejected version request '${ARGN}'")
+  elseif(NOT expected AND lonejson_FOUND)
+    message(FATAL_ERROR "SDK accepted incompatible version request '${ARGN}'")
+  endif()
+endfunction()
+
+set(CMAKE_SIZEOF_VOID_P 8)
+check_version(FALSE 0.48.0)
+check_version(TRUE 0.49)
+check_version(TRUE 0.50.0)
+check_version(TRUE 0.51.0 EXACT)
+check_version(TRUE 0.51 EXACT)
+check_version(FALSE 0.50.0 EXACT)
+check_version(FALSE 0.52)
+check_version(TRUE 0.49...<0.52)
+check_version(FALSE 0.49...<0.51.0)
+check_version(FALSE 0.48...<0.52)
+
+find_package(lonejson CONFIG REQUIRED PATHS "${sdk}" NO_DEFAULT_PATH)
+if(NOT lonejson_ABI_VERSION STREQUAL "29" OR NOT TARGET lonejson::lonejson)
+  message(FATAL_ERROR "SDK did not expose ABI 29 and the imported library")
+endif()
+
+set(CMAKE_SIZEOF_VOID_P 4)
+check_version(FALSE 0.51.0 EXACT)
+EOF
+cmake -S "$tmp_dir/version-probe" -B "$tmp_dir/version-probe/build" -D "sdk=$produced_sdk"
 
 "$AR" rcs "$dependency_root/lib/libcurl.a"
 "$AR" rcs "$dependency_root/lib/libcrypto.a"

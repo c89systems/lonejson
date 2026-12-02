@@ -25,10 +25,10 @@ require() { grep -F -- "$1" "$workspace/report" >/dev/null; }
 write_abi 27
 report
 require 'release comparison unavailable'
-require 'liblockdc, librotmos'
+require 'liblockdc, libknurl, libmcp'
 require 'libcai: update LoneJSON and liblockdc'
-require 'libailo: update LoneJSON and librotmos; rebuild.'
-require 'vectis: update LoneJSON, liblockdc, libcai, librotmos and libailo; rebuild last.'
+require 'libailo: update LoneJSON and libknurl; rebuild.'
+require 'vectis: update LoneJSON, liblockdc, libcai, libknurl and libailo; rebuild last.'
 
 git -c init.defaultBranch=trunk init -q "$fixture"
 write_abi 26
@@ -49,7 +49,7 @@ require 'coordinated downstream upgrade required'
 require 'Advisory only'
 grep -E '^--   [1-3]\.' "$workspace/report" >"$workspace/order"
 [[ $(wc -l <"$workspace/order") -eq 3 ]]
-sed -n '1p' "$workspace/order" | grep -F 'liblockdc, librotmos' >/dev/null
+sed -n '1p' "$workspace/order" | grep -F 'liblockdc, libknurl, libmcp' >/dev/null
 sed -n '2p' "$workspace/order" | grep -F 'libcai:' >/dev/null
 sed -n '3p' "$workspace/order" | grep -F 'vectis:' >/dev/null
 git -C "$fixture" status --porcelain >"$workspace/after"

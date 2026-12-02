@@ -217,6 +217,7 @@ Cflags: -DLONEJSON_WITH_OPENSSL
 set(cmake_config_file "${package_root}/lib/cmake/lonejson/lonejsonConfig.cmake")
 file(WRITE "${cmake_config_file}"
 "get_filename_component(_lonejson_prefix \"\${CMAKE_CURRENT_LIST_DIR}/../../..\" ABSOLUTE)
+set(lonejson_ABI_VERSION \"${LONEJSON_ABI_VERSION}\")
 
 if(NOT TARGET lonejson::lonejson)
   add_library(lonejson::lonejson SHARED IMPORTED)
@@ -295,17 +296,25 @@ unset(lonejson_known_components)
 unset(_lonejson_prefix)
 ")
 
+include(CMakePackageConfigHelpers)
 set(cmake_version_file "${package_root}/lib/cmake/lonejson/lonejsonConfigVersion.cmake")
-file(WRITE "${cmake_version_file}"
-"set(PACKAGE_VERSION \"${LONEJSON_VERSION}\")
+write_basic_package_version_file("${cmake_version_file}"
+  VERSION "${LONEJSON_VERSION}"
+  COMPATIBILITY AnyNewerVersion)
 
-if(PACKAGE_FIND_VERSION)
-  if(PACKAGE_FIND_VERSION VERSION_EQUAL PACKAGE_VERSION)
+# Record the first released version of the current ABI. Until the floor for a
+# new ABI is recorded, versioned requests must start at the packaged version.
+set(abi_first_release "${LONEJSON_VERSION}")
+if(LONEJSON_ABI_VERSION STREQUAL "29")
+  set(abi_first_release "0.49.0")
+endif()
+file(APPEND "${cmake_version_file}"
+"
+if(PACKAGE_FIND_VERSION_COUNT GREATER 0 AND NOT PACKAGE_VERSION_UNSUITABLE)
+  # Match abbreviated exact requests such as 0.51 against 0.51.0.
+  if(NOT PACKAGE_FIND_VERSION_RANGE AND PACKAGE_FIND_VERSION VERSION_EQUAL PACKAGE_VERSION)
     set(PACKAGE_VERSION_EXACT TRUE)
-    set(PACKAGE_VERSION_COMPATIBLE TRUE)
-  elseif(PACKAGE_FIND_VERSION VERSION_LESS PACKAGE_VERSION)
-    set(PACKAGE_VERSION_COMPATIBLE TRUE)
-  else()
+  elseif(PACKAGE_FIND_VERSION VERSION_LESS \"${abi_first_release}\")
     set(PACKAGE_VERSION_COMPATIBLE FALSE)
   endif()
 endif()

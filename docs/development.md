@@ -221,10 +221,12 @@ local stable release and report downstream rebuild order. The advisory report
 does not fetch, inspect downstream checkouts or participate in release/matrix
 gates. Missing history reports an unknown comparison and the known upgrade order.
 
-Upgrade liblockdc and librotmos first, libcai after liblockdc, libailo after
-librotmos, and vectis last. All five directly consume LoneJSON; vectis also
-depends on the other four. Keep direct/transitive users on one ABI. Maintain
-the curated graph in `cmake/report_downstream_abi.cmake`.
+Upgrade liblockdc, libknurl, and libmcp first, libcai after liblockdc, libailo
+after libknurl, and vectis last. All six directly consume LoneJSON. Vectis also
+depends on liblockdc, libcai, libknurl, and libailo. Keep direct and transitive
+users on one ABI. Maintain the curated graph in
+`cmake/report_downstream_abi.cmake` and record the first release of a new ABI in
+`cmake/package_archive.cmake`.
 
 ## Benchmarks
 

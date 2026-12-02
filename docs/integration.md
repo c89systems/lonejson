@@ -57,6 +57,19 @@ The source-tree `include/lonejson.h` is the linked-library public header. The
 generated single-header artifact is a separate release output, not the same
 file.
 
+For a versioned CMake dependency, request the oldest release your project
+supports within its LoneJSON ABI. For example, an application that needs
+APIs from `0.50.0` can use a newer SDK in ABI 29 with this request:
+
+```cmake
+find_package(lonejson 0.50.0 CONFIG REQUIRED)
+target_link_libraries(app PRIVATE lonejson::lonejson)
+```
+
+ABI 29 starts at `0.49.0`. A version range must start at a supported release
+in the same ABI and include the installed version. `EXACT` requests a
+specific SDK release. The package exports `lonejson_ABI_VERSION`.
+
 curl integration remains optional at compile time. When you want the curl
 adapter declarations with packaged CMake metadata, request and link the
 explicit adapter target:

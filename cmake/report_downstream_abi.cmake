@@ -60,8 +60,8 @@ endif()
 
 # Curated dependency order, not a downstream build or release controller.
 message(STATUS "Downstream upgrade/rebuild order using one LoneJSON ABI across the graph:")
-message(STATUS "  1. liblockdc, librotmos: update direct LoneJSON dependencies and rebuild.")
+message(STATUS "  1. liblockdc, libknurl, libmcp: update direct LoneJSON dependencies and rebuild.")
 message(STATUS "  2. libcai: update LoneJSON and liblockdc; rebuild.")
-message(STATUS "     libailo: update LoneJSON and librotmos; rebuild.")
-message(STATUS "  3. vectis: update LoneJSON, liblockdc, libcai, librotmos and libailo; rebuild last.")
+message(STATUS "     libailo: update LoneJSON and libknurl; rebuild.")
+message(STATUS "  3. vectis: update LoneJSON, liblockdc, libcai, libknurl and libailo; rebuild last.")
 message(STATUS "Advisory only: downstream pins, builds and compatibility have not been verified.")
