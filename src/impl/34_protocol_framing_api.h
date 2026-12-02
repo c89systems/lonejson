@@ -98,17 +98,6 @@ lonejson__sse_event_view(const lonejson__sse_state *sse) {
   return event;
 }
 
-static void lonejson__sse_reset_event(lonejson__sse_state *sse) {
-  lonejson__byte_reset(&sse->event);
-  lonejson__byte_reset(&sse->id);
-  sse->event_data_len = 0u;
-  sse->retry_ms = 0u;
-  sse->has_retry = 0;
-  sse->event_pending = 0;
-  sse->event_started = 0;
-  sse->data_seen = 0;
-}
-
 static lonejson_status lonejson__sse_callback_error(lonejson_error *error,
                                                     const char *message) {
   if (error != NULL && error->code != LONEJSON_STATUS_OK) {
@@ -140,46 +129,6 @@ lonejson__sse_begin_if_needed(lonejson__sse_state *sse,
   return LONEJSON_STATUS_OK;
 }
 
-static lonejson_status
-lonejson__sse_emit_data(lonejson__sse_state *sse,
-                        const lonejson_sse_handler *handler, void *user,
-                        const char *data, size_t len, lonejson_error *error) {
-  lonejson_status status;
-  size_t add_len;
-
-  add_len = len + (sse->data_seen ? 1u : 0u);
-  if (add_len > sse->options.max_event_data_bytes ||
-      sse->event_data_len > sse->options.max_event_data_bytes - add_len) {
-    return lonejson__set_error(error, LONEJSON_STATUS_OVERFLOW, 0u, 0u, 0u,
-                               "SSE event data exceeds configured limit");
-  }
-  sse->event_pending = 1;
-  status = lonejson__sse_begin_if_needed(sse, handler, user, error);
-  if (status != LONEJSON_STATUS_OK) {
-    return status;
-  }
-  if (sse->data_seen) {
-    if (handler != NULL && handler->data_chunk != NULL) {
-      status = handler->data_chunk(user, "\n", 1u, error);
-      if (status != LONEJSON_STATUS_OK) {
-        return lonejson__sse_callback_error(error,
-                                            "SSE data_chunk callback failed");
-      }
-    }
-    ++sse->event_data_len;
-  }
-  if (len != 0u && handler != NULL && handler->data_chunk != NULL) {
-    status = handler->data_chunk(user, data, len, error);
-    if (status != LONEJSON_STATUS_OK) {
-      return lonejson__sse_callback_error(error,
-                                          "SSE data_chunk callback failed");
-    }
-  }
-  sse->event_data_len += len;
-  sse->data_seen = 1;
-  return LONEJSON_STATUS_OK;
-}
-
 static lonejson_status lonejson__sse_emit(lonejson__sse_state *sse,
                                           const lonejson_sse_handler *handler,
                                           void *user, lonejson_error *error) {
@@ -201,158 +150,11 @@ static lonejson_status lonejson__sse_emit(lonejson__sse_state *sse,
                                           "SSE end_event callback failed");
     }
   }
-  lonejson__sse_reset_event(sse);
   return LONEJSON_STATUS_OK;
 }
 
-static lonejson_status
-lonejson__sse_process_line(lonejson__sse_state *sse,
-                           const lonejson_sse_handler *handler, void *user,
-                           lonejson_error *error) {
-  const char *line;
-  const char *colon;
-  const char *value;
-  const char *line_end;
-  size_t name_len;
-  size_t value_len;
-  unsigned long retry;
-
-  line = sse->line.data ? sse->line.data : "";
-  line_end = line + sse->line.len;
-  if (sse->line.len == 0u) {
-    return lonejson__sse_emit(sse, handler, user, error);
-  }
-  if (line[0] == ':') {
-    return LONEJSON_STATUS_OK;
-  }
-  colon = (const char *)memchr(line, ':', sse->line.len);
-  if (colon == NULL) {
-    name_len = sse->line.len;
-    value = line_end;
-  } else {
-    name_len = (size_t)(colon - line);
-    value = colon + 1;
-    if (value < line_end && *value == ' ') {
-      ++value;
-    }
-  }
-  value_len = (size_t)(line_end - value);
-  if (name_len == 4u && memcmp(line, "data", 4u) == 0) {
-    return lonejson__sse_emit_data(sse, handler, user, value, value_len, error);
-  }
-  if (name_len == 5u && memcmp(line, "event", 5u) == 0) {
-    lonejson__byte_reset(&sse->event);
-    sse->event_pending = 1;
-    return lonejson__byte_append(&sse->event, value, value_len,
-                                 sse->options.max_buffered_bytes,
-                                 &sse->allocator, error);
-  }
-  if (name_len == 2u && memcmp(line, "id", 2u) == 0) {
-    if (memchr(value, '\0', value_len) == NULL) {
-      lonejson__byte_reset(&sse->id);
-      sse->event_pending = 1;
-      return lonejson__byte_append(&sse->id, value, value_len,
-                                   sse->options.max_buffered_bytes,
-                                   &sse->allocator, error);
-    }
-  }
-  if (name_len == 5u && memcmp(line, "retry", 5u) == 0) {
-    if (lonejson__parse_sse_retry(value, value_len, &retry)) {
-      sse->retry_ms = retry;
-      sse->has_retry = 1;
-      sse->event_pending = 1;
-    }
-  }
-  return LONEJSON_STATUS_OK;
-}
-
-static lonejson_status
-lonejson__sse_feed_char(lonejson__sse_state *sse, char ch,
-                        const lonejson_sse_handler *handler, void *user,
-                        lonejson_error *error) {
-  lonejson_status status;
-
-  if (sse->saw_cr) {
-    sse->saw_cr = 0;
-    status = lonejson__sse_process_line(sse, handler, user, error);
-    lonejson__byte_reset(&sse->line);
-    if (status != LONEJSON_STATUS_OK) {
-      return status;
-    }
-    if (ch == '\n') {
-      return LONEJSON_STATUS_OK;
-    }
-  }
-  if (ch == '\r') {
-    sse->saw_cr = 1;
-    return LONEJSON_STATUS_OK;
-  }
-  if (ch == '\n') {
-    status = lonejson__sse_process_line(sse, handler, user, error);
-    lonejson__byte_reset(&sse->line);
-    return status;
-  }
-  return lonejson__byte_append_char(&sse->line, ch, sse->options.max_line_bytes,
-                                    &sse->allocator, error);
-}
-
-lonejson_status lonejson_sse_push(lonejson_sse *receiver, const void *bytes,
-                                  size_t len,
-                                  const lonejson_sse_handler *handler,
-                                  void *user, lonejson_error *error) {
-  lonejson__sse_state *sse = lonejson__sse_state_mut(receiver);
-  const char *p;
-  size_t i;
-  lonejson_status status;
-
-  if (sse == NULL || (bytes == NULL && len != 0u)) {
-    return lonejson__set_error(error, LONEJSON_STATUS_INVALID_ARGUMENT, 0u, 0u,
-                               0u, "SSE parser and bytes are required");
-  }
-  if (sse->closed) {
-    return lonejson__set_error(error, LONEJSON_STATUS_INVALID_ARGUMENT, 0u, 0u,
-                               0u, "SSE parser is already finished");
-  }
-  lonejson__clear_error(error);
-  p = (const char *)bytes;
-  for (i = 0u; i < len; ++i) {
-    status = lonejson__sse_feed_char(sse, p[i], handler, user, error);
-    if (status != LONEJSON_STATUS_OK) {
-      return status;
-    }
-  }
-  return LONEJSON_STATUS_OK;
-}
-
-lonejson_status lonejson_sse_finish(lonejson_sse *receiver,
-                                    const lonejson_sse_handler *handler,
-                                    void *user, lonejson_error *error) {
-  lonejson__sse_state *sse = lonejson__sse_state_mut(receiver);
-  lonejson_status status;
-
-  if (sse == NULL) {
-    return lonejson__set_error(error, LONEJSON_STATUS_INVALID_ARGUMENT, 0u, 0u,
-                               0u, "SSE parser is required");
-  }
-  if (sse->closed) {
-    return LONEJSON_STATUS_OK;
-  }
-  if (sse->saw_cr || sse->line.len != 0u) {
-    sse->saw_cr = 0;
-    status = lonejson__sse_process_line(sse, handler, user, error);
-    lonejson__byte_reset(&sse->line);
-    if (status != LONEJSON_STATUS_OK) {
-      return status;
-    }
-  }
-  status = lonejson__sse_emit(sse, handler, user, error);
-  if (status == LONEJSON_STATUS_OK) {
-    sse->closed = 1;
-  }
-  return status;
-}
-
-typedef struct lonejson__sse_json_ctx {
+typedef struct lonejson__sse_ctx {
+  const lonejson_sse_handler *handler;
   const lonejson_map *map;
   void *dst;
   lonejson_json_value *value;
@@ -362,7 +164,7 @@ typedef struct lonejson__sse_json_ctx {
   lonejson_sse_json_event_fn cb;
   lonejson_sse_json_value_event_fn value_cb;
   void *user;
-} lonejson__sse_json_ctx;
+} lonejson__sse_ctx;
 
 static void lonejson__sse_json_release_runtime(lonejson__sse_state *sse) {
   if (sse == NULL) {
@@ -375,7 +177,7 @@ static void lonejson__sse_json_release_runtime(lonejson__sse_state *sse) {
 
 static lonejson_status
 lonejson__sse_json_snapshot_runtime(lonejson__sse_state *sse,
-                                    const lonejson__sse_json_ctx *ctx,
+                                    const lonejson__sse_ctx *ctx,
                                     lonejson_error *error) {
   if (sse == NULL || ctx == NULL) {
     return lonejson__set_error(error, LONEJSON_STATUS_INVALID_ARGUMENT, 0u, 0u,
@@ -472,7 +274,7 @@ lonejson__sse_json_cleanup_current_destination(lonejson__sse_state *sse) {
   }
 }
 
-static void lonejson__sse_json_reset_event(lonejson__sse_state *sse) {
+static void lonejson__sse_reset_event(lonejson__sse_state *sse) {
   if (sse->json_parser_active) {
     lonejson_parser_destroy(&sse->json_parser);
   }
@@ -481,29 +283,23 @@ static void lonejson__sse_json_reset_event(lonejson__sse_state *sse) {
   sse->json_value = NULL;
   sse->json_parse_options = NULL;
   lonejson__sse_json_release_runtime(sse);
-  sse->json_data_len = 0u;
   sse->json_parser_active = 0;
-  sse->json_data_seen = 0;
-  sse->json_selection_locked = 0;
   sse->json_selected = 0;
+  sse->json_event = 0;
   lonejson__byte_reset(&sse->event);
   lonejson__byte_reset(&sse->id);
+  sse->event_data_len = 0u;
   sse->retry_ms = 0u;
   sse->has_retry = 0;
+  sse->event_pending = 0;
+  sse->event_started = 0;
+  sse->data_seen = 0;
 }
 
 static lonejson_status
 lonejson__sse_json_begin_parser(lonejson__sse_state *sse,
-                                const lonejson__sse_json_ctx *ctx,
+                                const lonejson__sse_ctx *ctx,
                                 lonejson_error *error) {
-  if (sse->json_parser_active) {
-    if (sse->json_runtime_source != ctx->runtime) {
-      return lonejson__set_error(
-          error, LONEJSON_STATUS_INVALID_ARGUMENT, 0u, 0u, 0u,
-          "cannot change SSE JSON runtime while an event is active");
-    }
-    return LONEJSON_STATUS_OK;
-  }
   if (lonejson__sse_json_snapshot_runtime(sse, ctx, error) !=
       LONEJSON_STATUS_OK) {
     return error != NULL ? error->code : LONEJSON_STATUS_ALLOCATION_FAILED;
@@ -545,238 +341,384 @@ lonejson__sse_json_begin_parser(lonejson__sse_state *sse,
   return LONEJSON_STATUS_OK;
 }
 
-static lonejson_status lonejson__sse_json_feed_data(
-    lonejson__sse_state *sse, const lonejson__sse_json_ctx *ctx,
-    const char *data, size_t len, lonejson_error *error) {
-  const char newline = '\n';
-  lonejson_status status;
-  size_t add_len;
-
-  if (!sse->json_selection_locked) {
-    sse->json_selected = lonejson__sse_json_event_selected(
-        ctx->options, sse->event.data ? sse->event.data : "");
-    sse->json_selection_locked = 1;
-  }
-  if (!sse->json_selected) {
-    return LONEJSON_STATUS_OK;
-  }
-  add_len = len + (sse->json_data_seen ? 1u : 0u);
-  if (add_len > sse->options.max_event_data_bytes ||
-      sse->json_data_len > sse->options.max_event_data_bytes - add_len) {
-    return lonejson__set_error(error, LONEJSON_STATUS_OVERFLOW, 0u, 0u, 0u,
-                               "SSE JSON event data exceeds configured limit");
-  }
-  if (sse->json_parser_active &&
-      (sse->json_map != ctx->map || sse->json_dst != ctx->dst ||
-       sse->json_value != ctx->value ||
-       sse->json_runtime_source != ctx->runtime)) {
-    return lonejson__set_error(
-        error, LONEJSON_STATUS_INVALID_ARGUMENT, 0u, 0u, 0u,
-        "SSE JSON parser arguments changed during an event");
-  }
-  status = lonejson__sse_json_begin_parser(sse, ctx, error);
-  if (status != LONEJSON_STATUS_OK) {
-    return status;
-  }
-  if (sse->json_data_seen) {
-    status = lonejson_parser_feed(&sse->json_parser, &newline, 1u);
-    if (status != LONEJSON_STATUS_OK) {
-      if (error != NULL) {
-        *error = sse->json_parser.error;
-      }
-      lonejson__sse_json_cleanup_current_destination(sse);
-      lonejson__sse_json_reset_event(sse);
-      return status;
-    }
-    ++sse->json_data_len;
-  }
-  status = lonejson_parser_feed(&sse->json_parser, data, len);
-  if (status != LONEJSON_STATUS_OK) {
-    if (error != NULL) {
-      *error = sse->json_parser.error;
-    }
-    lonejson__sse_json_cleanup_current_destination(sse);
-    lonejson__sse_json_reset_event(sse);
-    return status;
-  }
-  sse->json_data_len += len;
-  sse->json_data_seen = 1;
-  return LONEJSON_STATUS_OK;
-}
-
-static lonejson_status
-lonejson__sse_json_emit(lonejson__sse_state *sse,
-                        const lonejson__sse_json_ctx *ctx,
-                        lonejson_error *error) {
+static lonejson_status lonejson__sse_json_emit(lonejson__sse_state *sse,
+                                               const lonejson__sse_ctx *ctx,
+                                               lonejson_error *error) {
   lonejson_sse_event event;
   lonejson_status status;
 
-  if (!sse->json_data_seen && sse->event.len == 0u && sse->id.len == 0u &&
-      !sse->has_retry) {
+  if (!sse->json_parser_active) {
     return LONEJSON_STATUS_OK;
   }
-  if (!sse->json_selection_locked) {
-    sse->json_selected = lonejson__sse_json_event_selected(
-        ctx->options, sse->event.data ? sse->event.data : "");
-    sse->json_selection_locked = 1;
-  }
-  if (!sse->json_selected) {
-    lonejson__sse_json_reset_event(sse);
-    return LONEJSON_STATUS_OK;
-  }
-  if (!sse->json_data_seen) {
-    lonejson__sse_json_reset_event(sse);
-    return LONEJSON_STATUS_OK;
-  }
-  status = lonejson__sse_json_begin_parser(sse, ctx, error);
-  if (status == LONEJSON_STATUS_OK) {
-    status = lonejson_parser_finish(&sse->json_parser);
-  }
+  status = lonejson_parser_finish(&sse->json_parser);
   if (status != LONEJSON_STATUS_OK) {
     if (error != NULL) {
       *error = sse->json_parser.error;
     }
-    lonejson__sse_json_cleanup_current_destination(sse);
-    lonejson__sse_json_reset_event(sse);
     return status;
   }
+  event = lonejson__sse_event_view(sse);
   if (ctx->cb != NULL) {
-    memset(&event, 0, sizeof(event));
-    event.event = sse->event.data ? sse->event.data : "";
-    event.id = sse->id.data ? sse->id.data : NULL;
-    event.data_len = sse->json_data_len;
-    event.retry_ms = sse->retry_ms;
-    event.has_retry = sse->has_retry;
     status = ctx->cb(ctx->user, &event, ctx->dst, error);
-    if (status != LONEJSON_STATUS_OK) {
-      lonejson__sse_json_cleanup_current_destination(sse);
-      lonejson__sse_json_reset_event(sse);
-      if (error != NULL && error->code != LONEJSON_STATUS_OK) {
-        return error->code;
-      }
-      return lonejson__set_error(error, LONEJSON_STATUS_CALLBACK_FAILED, 0u, 0u,
-                                 0u, "SSE JSON callback failed");
-    }
   } else if (ctx->value_cb != NULL) {
-    memset(&event, 0, sizeof(event));
-    event.event = sse->event.data ? sse->event.data : "";
-    event.id = sse->id.data ? sse->id.data : NULL;
-    event.data_len = sse->json_data_len;
-    event.retry_ms = sse->retry_ms;
-    event.has_retry = sse->has_retry;
     status = ctx->value_cb(ctx->user, &event, ctx->value, error);
-    if (status != LONEJSON_STATUS_OK) {
-      lonejson__sse_json_cleanup_current_destination(sse);
-      lonejson__sse_json_reset_event(sse);
-      if (error != NULL && error->code != LONEJSON_STATUS_OK) {
-        return error->code;
-      }
-      return lonejson__set_error(error, LONEJSON_STATUS_CALLBACK_FAILED, 0u, 0u,
-                                 0u, "SSE JSON callback failed");
-    }
   }
-  lonejson__sse_json_reset_event(sse);
+  if (status != LONEJSON_STATUS_OK) {
+    return lonejson__sse_callback_error(error, "SSE JSON callback failed");
+  }
   return LONEJSON_STATUS_OK;
 }
 
-static lonejson_status
-lonejson__sse_json_process_line(lonejson__sse_state *sse,
-                                const lonejson__sse_json_ctx *ctx,
-                                lonejson_error *error) {
-  const char *line;
-  const char *line_end;
-  const char *colon;
-  const char *value;
-  size_t name_len;
-  size_t value_len;
-  unsigned long retry;
+static int lonejson__sse_is_json(const lonejson__sse_ctx *ctx) {
+  return ctx->map != NULL || ctx->value != NULL;
+}
 
-  line = sse->line.data ? sse->line.data : "";
-  line_end = line + sse->line.len;
-  if (sse->line.len == 0u) {
-    return lonejson__sse_json_emit(sse, ctx, error);
-  }
-  if (line[0] == ':') {
-    return LONEJSON_STATUS_OK;
-  }
-  colon = (const char *)memchr(line, ':', sse->line.len);
-  if (colon == NULL) {
-    name_len = sse->line.len;
-    value = line_end;
+static lonejson_status lonejson__sse_dispatch(lonejson__sse_state *sse,
+                                              const lonejson__sse_ctx *ctx,
+                                              lonejson_error *error) {
+  lonejson_status status;
+
+  if (lonejson__sse_is_json(ctx)) {
+    status = lonejson__sse_json_emit(sse, ctx, error);
   } else {
-    name_len = (size_t)(colon - line);
-    value = colon + 1;
-    if (value < line_end && *value == ' ') {
-      ++value;
+    status = lonejson__sse_emit(sse, ctx->handler, ctx->user, error);
+  }
+  if (status == LONEJSON_STATUS_OK) {
+    lonejson__sse_reset_event(sse);
+  }
+  return status;
+}
+
+static lonejson_status lonejson__sse_deliver(lonejson__sse_state *sse,
+                                             const lonejson__sse_ctx *ctx,
+                                             const char *data, size_t len,
+                                             lonejson_error *error) {
+  lonejson_status status = LONEJSON_STATUS_OK;
+
+  if (len != 0u) {
+    if (sse->json_parser_active) {
+      status = lonejson_parser_feed(&sse->json_parser, data, len);
+      if (status != LONEJSON_STATUS_OK && error != NULL) {
+        *error = sse->json_parser.error;
+      }
+    } else if (ctx->handler != NULL && ctx->handler->data_chunk != NULL) {
+      status = ctx->handler->data_chunk(ctx->user, data, len, error);
+      if (status != LONEJSON_STATUS_OK) {
+        return lonejson__sse_callback_error(error,
+                                            "SSE data_chunk callback failed");
+      }
     }
   }
-  value_len = (size_t)(line_end - value);
-  if (name_len == 4u && memcmp(line, "data", 4u) == 0) {
-    return lonejson__sse_json_feed_data(sse, ctx, value, value_len, error);
+  return status;
+}
+
+static lonejson_status lonejson__sse_data(lonejson__sse_state *sse,
+                                          const lonejson__sse_ctx *ctx,
+                                          const char *data, size_t len,
+                                          lonejson_error *error) {
+  const size_t limit = sse->options.max_event_data_bytes;
+  const size_t join = !sse->field_data_started && sse->data_seen ? 1u : 0u;
+  const int first = !sse->data_seen;
+  lonejson_status status;
+
+  if (first) {
+    sse->json_event = lonejson__sse_is_json(ctx);
+    sse->json_selected =
+        sse->json_event &&
+        lonejson__sse_json_event_selected(
+            ctx->options, sse->event.data ? sse->event.data : "");
   }
-  if (name_len == 5u && memcmp(line, "event", 5u) == 0) {
-    if (sse->json_data_seen && lonejson__sse_json_has_filter(ctx->options)) {
+  sse->data_seen = 1;
+  sse->field_data_started = 1;
+  if (sse->json_event && !sse->json_selected) {
+    return LONEJSON_STATUS_OK;
+  }
+  if (join > limit - sse->event_data_len ||
+      len > limit - sse->event_data_len - join) {
+    return lonejson__set_error(error, LONEJSON_STATUS_OVERFLOW, 0u, 0u, 0u,
+                               "SSE event data exceeds configured limit");
+  }
+  if (first) {
+    sse->event_pending = 1;
+    if (sse->json_event) {
+      status = lonejson__sse_json_begin_parser(sse, ctx, error);
+    } else {
+      status =
+          lonejson__sse_begin_if_needed(sse, ctx->handler, ctx->user, error);
+    }
+    if (status != LONEJSON_STATUS_OK) {
+      return status;
+    }
+  }
+  if (join != 0u) {
+    status = lonejson__sse_deliver(sse, ctx, "\n", 1u, error);
+    if (status != LONEJSON_STATUS_OK) {
+      return status;
+    }
+  }
+  status = lonejson__sse_deliver(sse, ctx, data, len, error);
+  if (status == LONEJSON_STATUS_OK) {
+    sse->event_data_len += join + len;
+  }
+  return status;
+}
+
+static lonejson__sse_field lonejson__sse_field_type(const char *name,
+                                                    size_t len) {
+  if (len == 4u && memcmp(name, "data", 4u) == 0) {
+    return LONEJSON__SSE_FIELD_DATA;
+  }
+  if (len == 5u && memcmp(name, "event", 5u) == 0) {
+    return LONEJSON__SSE_FIELD_EVENT;
+  }
+  if (len == 2u && memcmp(name, "id", 2u) == 0) {
+    return LONEJSON__SSE_FIELD_ID;
+  }
+  if (len == 5u && memcmp(name, "retry", 5u) == 0) {
+    return LONEJSON__SSE_FIELD_RETRY;
+  }
+  return LONEJSON__SSE_FIELD_IGNORE;
+}
+
+static void lonejson__sse_reset_line(lonejson__sse_state *sse) {
+  sse->line_len = 0u;
+  sse->field = LONEJSON__SSE_FIELD_NAME;
+  sse->field_retry = 0u;
+  sse->field_has_digits = 0;
+  sse->field_over_limit = 0;
+  sse->field_skip_space = 0;
+  sse->field_data_started = 0;
+  lonejson__byte_reset(&sse->field_value);
+}
+
+static lonejson_status lonejson__sse_end_line(lonejson__sse_state *sse,
+                                              const lonejson__sse_ctx *ctx,
+                                              lonejson_error *error) {
+  lonejson__byte_buffer *dst;
+  lonejson__byte_buffer previous;
+  lonejson_status status = LONEJSON_STATUS_OK;
+
+  if (sse->line_len == 0u) {
+    return lonejson__sse_dispatch(sse, ctx, error);
+  }
+  if (sse->field == LONEJSON__SSE_FIELD_NAME) {
+    sse->field = lonejson__sse_field_type(sse->field_name, sse->line_len);
+  }
+  switch (sse->field) {
+  case LONEJSON__SSE_FIELD_DATA:
+    if (!sse->field_data_started) {
+      status = lonejson__sse_data(sse, ctx, "", 0u, error);
+    }
+    break;
+  case LONEJSON__SSE_FIELD_EVENT:
+  case LONEJSON__SSE_FIELD_ID:
+    if (sse->field == LONEJSON__SSE_FIELD_EVENT && sse->json_parser_active &&
+        lonejson__sse_json_has_filter(ctx->options)) {
       return lonejson__set_error(
           error, LONEJSON_STATUS_INVALID_ARGUMENT, 0u, 0u, 0u,
           "SSE event name must precede data for streaming JSON filters");
     }
-    lonejson__byte_reset(&sse->event);
-    return lonejson__byte_append(&sse->event, value, value_len,
-                                 sse->options.max_buffered_bytes,
-                                 &sse->allocator, error);
+    if (sse->field_over_limit) {
+      return lonejson__set_error(error, LONEJSON_STATUS_OVERFLOW, 0u, 0u, 0u,
+                                 "SSE metadata exceeds configured limit");
+    }
+    dst = sse->field == LONEJSON__SSE_FIELD_EVENT ? &sse->event : &sse->id;
+    if (sse->field_value.len == 0u) {
+      lonejson__byte_reset(dst);
+    } else {
+      previous = *dst;
+      *dst = sse->field_value;
+      sse->field_value = previous;
+    }
+    sse->event_pending = 1;
+    break;
+  case LONEJSON__SSE_FIELD_RETRY:
+    if (sse->field_has_digits) {
+      sse->retry_ms = sse->field_retry;
+      sse->has_retry = 1;
+      sse->event_pending = 1;
+    }
+    break;
+  default:
+    break;
   }
-  if (name_len == 2u && memcmp(line, "id", 2u) == 0) {
-    if (memchr(value, '\0', value_len) == NULL) {
-      lonejson__byte_reset(&sse->id);
-      return lonejson__byte_append(&sse->id, value, value_len,
-                                   sse->options.max_buffered_bytes,
-                                   &sse->allocator, error);
+  lonejson__sse_reset_line(sse);
+  return status;
+}
+
+static void lonejson__sse_retry_digits(lonejson__sse_state *sse,
+                                       const char *data, size_t len) {
+  size_t i;
+  unsigned long digit;
+
+  for (i = 0u; i < len; ++i) {
+    if (data[i] < '0' || data[i] > '9') {
+      sse->field = LONEJSON__SSE_FIELD_IGNORE;
+      return;
+    }
+    digit = (unsigned long)(data[i] - '0');
+    if (sse->field_retry > (ULONG_MAX - digit) / 10u) {
+      sse->field = LONEJSON__SSE_FIELD_IGNORE;
+      return;
+    }
+    sse->field_retry = sse->field_retry * 10u + digit;
+    sse->field_has_digits = 1;
+  }
+}
+
+static lonejson_status lonejson__sse_feed_span(lonejson__sse_state *sse,
+                                               const lonejson__sse_ctx *ctx,
+                                               const char *data, size_t len,
+                                               lonejson_error *error) {
+  size_t name_len = sse->line_len;
+  size_t limit;
+
+  sse->line_len += len;
+  while (sse->field == LONEJSON__SSE_FIELD_NAME && len != 0u) {
+    if (*data == ':') {
+      sse->field = lonejson__sse_field_type(sse->field_name, name_len);
+      sse->field_skip_space = 1;
+    } else if (name_len == sizeof(sse->field_name)) {
+      sse->field = LONEJSON__SSE_FIELD_IGNORE;
+    } else {
+      sse->field_name[name_len++] = *data;
+    }
+    ++data;
+    --len;
+  }
+  if (len == 0u) {
+    return LONEJSON_STATUS_OK;
+  }
+  if (sse->field_skip_space) {
+    sse->field_skip_space = 0;
+    if (*data == ' ') {
+      ++data;
+      --len;
     }
   }
-  if (name_len == 5u && memcmp(line, "retry", 5u) == 0) {
-    if (lonejson__parse_sse_retry(value, value_len, &retry)) {
-      sse->retry_ms = retry;
-      sse->has_retry = 1;
+  if (len == 0u) {
+    return LONEJSON_STATUS_OK;
+  }
+
+  switch (sse->field) {
+  case LONEJSON__SSE_FIELD_DATA:
+    return lonejson__sse_data(sse, ctx, data, len, error);
+  case LONEJSON__SSE_FIELD_ID:
+  case LONEJSON__SSE_FIELD_EVENT:
+    if (sse->field == LONEJSON__SSE_FIELD_ID &&
+        memchr(data, '\0', len) != NULL) {
+      sse->field = LONEJSON__SSE_FIELD_IGNORE;
+      break;
+    }
+    limit = sse->options.max_buffered_bytes;
+    if (limit == SIZE_MAX) {
+      --limit; /* The metadata buffer also needs its terminating NUL. */
+    }
+    if (len > limit - sse->field_value.len) {
+      sse->field_over_limit = 1;
+    }
+    if (!sse->field_over_limit) {
+      return lonejson__byte_append(&sse->field_value, data, len, limit,
+                                   &sse->allocator, error);
+    }
+    break;
+  case LONEJSON__SSE_FIELD_RETRY:
+    lonejson__sse_retry_digits(sse, data, len);
+    break;
+  default:
+    break;
+  }
+  return LONEJSON_STATUS_OK;
+}
+
+static void lonejson__sse_abort_event(lonejson__sse_state *sse) {
+  if (sse->json_parser_active) {
+    /* Unwind parser frames before releasing their destination storage. */
+    lonejson_parser_destroy(&sse->json_parser);
+    sse->json_parser_active = 0;
+    lonejson__sse_json_cleanup_current_destination(sse);
+  }
+  lonejson__sse_reset_event(sse);
+  lonejson__sse_reset_line(sse);
+  sse->saw_cr = 0;
+}
+
+static lonejson_status
+lonejson__sse_check_consumer(const lonejson__sse_state *sse,
+                             const lonejson__sse_ctx *ctx,
+                             lonejson_error *error) {
+  if ((sse->data_seen && sse->json_event != lonejson__sse_is_json(ctx)) ||
+      (sse->json_parser_active &&
+       (sse->json_map != ctx->map || sse->json_dst != ctx->dst ||
+        sse->json_value != ctx->value ||
+        sse->json_runtime_source != ctx->runtime))) {
+    return lonejson__set_error(
+        error, LONEJSON_STATUS_INVALID_ARGUMENT, 0u, 0u, 0u,
+        "SSE consumer arguments changed during an event");
+  }
+  return LONEJSON_STATUS_OK;
+}
+
+static lonejson_status lonejson__sse_feed(lonejson__sse_state *sse,
+                                          const lonejson__sse_ctx *ctx,
+                                          const char *data, size_t len,
+                                          lonejson_error *error) {
+  size_t span;
+  size_t remaining;
+  size_t scan_len;
+  lonejson_status status;
+
+  while (len != 0u) {
+    if (sse->saw_cr) {
+      sse->saw_cr = 0;
+      status = lonejson__sse_end_line(sse, ctx, error);
+      if (status != LONEJSON_STATUS_OK) {
+        return status;
+      }
+      if (*data == '\n') {
+        ++data;
+        --len;
+        continue;
+      }
+    }
+    remaining = sse->options.max_line_bytes - sse->line_len;
+    scan_len = len > remaining ? remaining + 1u : len;
+    span = 0u;
+    while (span < scan_len && data[span] != '\r' && data[span] != '\n') {
+      ++span;
+    }
+    if (span > remaining) {
+      return lonejson__set_error(error, LONEJSON_STATUS_OVERFLOW, 0u, 0u, 0u,
+                                 "SSE line exceeds configured limit");
+    }
+    if (span != 0u) {
+      status = lonejson__sse_feed_span(sse, ctx, data, span, error);
+      if (status != LONEJSON_STATUS_OK) {
+        return status;
+      }
+      data += span;
+      len -= span;
+    }
+    if (len != 0u) {
+      if (*data == '\r') {
+        sse->saw_cr = 1;
+      } else {
+        status = lonejson__sse_end_line(sse, ctx, error);
+        if (status != LONEJSON_STATUS_OK) {
+          return status;
+        }
+      }
+      ++data;
+      --len;
     }
   }
   return LONEJSON_STATUS_OK;
 }
 
-static lonejson_status
-lonejson__sse_json_feed_char(lonejson__sse_state *sse, char ch,
-                             const lonejson__sse_json_ctx *ctx,
-                             lonejson_error *error) {
-  lonejson_status status;
-
-  if (sse->saw_cr) {
-    sse->saw_cr = 0;
-    status = lonejson__sse_json_process_line(sse, ctx, error);
-    lonejson__byte_reset(&sse->line);
-    if (status != LONEJSON_STATUS_OK) {
-      return status;
-    }
-    if (ch == '\n') {
-      return LONEJSON_STATUS_OK;
-    }
-  }
-  if (ch == '\r') {
-    sse->saw_cr = 1;
-    return LONEJSON_STATUS_OK;
-  }
-  if (ch == '\n') {
-    status = lonejson__sse_json_process_line(sse, ctx, error);
-    lonejson__byte_reset(&sse->line);
-    return status;
-  }
-  return lonejson__byte_append_char(&sse->line, ch, sse->options.max_line_bytes,
-                                    &sse->allocator, error);
-}
-
-static lonejson_status lonejson__sse_push_json_impl(
-    lonejson__sse_state *sse, const lonejson__sse_json_ctx *ctx,
-    const void *bytes, size_t len, lonejson_error *error) {
-  const char *p;
-  size_t i;
+static lonejson_status lonejson__sse_push(lonejson__sse_state *sse,
+                                          const lonejson__sse_ctx *ctx,
+                                          const void *bytes, size_t len,
+                                          lonejson_error *error) {
   lonejson_status status;
 
   if (sse == NULL || (bytes == NULL && len != 0u)) {
@@ -788,14 +730,74 @@ static lonejson_status lonejson__sse_push_json_impl(
                                0u, "SSE parser is already finished");
   }
   lonejson__clear_error(error);
-  p = (const char *)bytes;
-  for (i = 0u; i < len; ++i) {
-    status = lonejson__sse_json_feed_char(sse, p[i], ctx, error);
-    if (status != LONEJSON_STATUS_OK) {
-      return status;
-    }
+  if (len == 0u) {
+    return LONEJSON_STATUS_OK;
   }
-  return LONEJSON_STATUS_OK;
+  status = lonejson__sse_check_consumer(sse, ctx, error);
+  if (status != LONEJSON_STATUS_OK) {
+    return status;
+  }
+  status = lonejson__sse_feed(sse, ctx, (const char *)bytes, len, error);
+  if (status != LONEJSON_STATUS_OK) {
+    lonejson__sse_abort_event(sse);
+  }
+  return status;
+}
+
+static lonejson_status lonejson__sse_finish(lonejson__sse_state *sse,
+                                            const lonejson__sse_ctx *ctx,
+                                            lonejson_error *error) {
+  lonejson_status status;
+
+  if (sse == NULL) {
+    return lonejson__set_error(error, LONEJSON_STATUS_INVALID_ARGUMENT, 0u, 0u,
+                               0u, "SSE parser is required");
+  }
+  if (sse->closed) {
+    return LONEJSON_STATUS_OK;
+  }
+  lonejson__clear_error(error);
+  status = lonejson__sse_check_consumer(sse, ctx, error);
+  if (status != LONEJSON_STATUS_OK) {
+    return status;
+  }
+  if (sse->saw_cr || sse->line_len != 0u) {
+    sse->saw_cr = 0;
+    status = lonejson__sse_end_line(sse, ctx, error);
+  }
+  if (status == LONEJSON_STATUS_OK) {
+    status = lonejson__sse_dispatch(sse, ctx, error);
+  }
+  if (status == LONEJSON_STATUS_OK) {
+    sse->closed = 1;
+  } else {
+    lonejson__sse_abort_event(sse);
+  }
+  return status;
+}
+
+lonejson_status lonejson_sse_push(lonejson_sse *receiver, const void *bytes,
+                                  size_t len,
+                                  const lonejson_sse_handler *handler,
+                                  void *user, lonejson_error *error) {
+  lonejson__sse_ctx ctx;
+
+  memset(&ctx, 0, sizeof(ctx));
+  ctx.handler = handler;
+  ctx.user = user;
+  return lonejson__sse_push(lonejson__sse_state_mut(receiver), &ctx, bytes, len,
+                            error);
+}
+
+lonejson_status lonejson_sse_finish(lonejson_sse *receiver,
+                                    const lonejson_sse_handler *handler,
+                                    void *user, lonejson_error *error) {
+  lonejson__sse_ctx ctx;
+
+  memset(&ctx, 0, sizeof(ctx));
+  ctx.handler = handler;
+  ctx.user = user;
+  return lonejson__sse_finish(lonejson__sse_state_mut(receiver), &ctx, error);
 }
 
 static lonejson_status lonejson__sse_push_json_with_options(
@@ -804,7 +806,7 @@ static lonejson_status lonejson__sse_push_json_with_options(
     const lonejson_runtime *runtime, const lonejson_sse_json_options *options,
     lonejson_sse_json_event_fn event_cb, void *user, lonejson_error *error) {
   lonejson__sse_state *sse = lonejson__sse_state_mut(receiver);
-  lonejson__sse_json_ctx ctx;
+  lonejson__sse_ctx ctx;
   if (map == NULL || dst == NULL) {
     return lonejson__set_error(error, LONEJSON_STATUS_INVALID_ARGUMENT, 0u, 0u,
                                0u, "map and destination are required");
@@ -815,6 +817,7 @@ static lonejson_status lonejson__sse_push_json_with_options(
         error, LONEJSON_STATUS_INVALID_ARGUMENT, 0u, 0u, 0u,
         "allocator must provide either all callbacks or none");
   }
+  ctx.handler = NULL;
   ctx.map = map;
   ctx.dst = dst;
   ctx.value = NULL;
@@ -824,7 +827,7 @@ static lonejson_status lonejson__sse_push_json_with_options(
   ctx.cb = event_cb;
   ctx.value_cb = NULL;
   ctx.user = user;
-  return lonejson__sse_push_json_impl(sse, &ctx, bytes, len, error);
+  return lonejson__sse_push(sse, &ctx, bytes, len, error);
 }
 
 LONEJSON__NOINLINE
@@ -853,7 +856,7 @@ static lonejson_status lonejson__sse_finish_json_with_options(
     const lonejson_runtime *runtime, const lonejson_sse_json_options *options,
     lonejson_sse_json_event_fn event_cb, void *user, lonejson_error *error) {
   lonejson__sse_state *sse = lonejson__sse_state_mut(receiver);
-  lonejson__sse_json_ctx ctx;
+  lonejson__sse_ctx ctx;
   if (map == NULL || dst == NULL) {
     return lonejson__set_error(error, LONEJSON_STATUS_INVALID_ARGUMENT, 0u, 0u,
                                0u, "map and destination are required");
@@ -864,6 +867,7 @@ static lonejson_status lonejson__sse_finish_json_with_options(
         error, LONEJSON_STATUS_INVALID_ARGUMENT, 0u, 0u, 0u,
         "allocator must provide either all callbacks or none");
   }
+  ctx.handler = NULL;
   ctx.map = map;
   ctx.dst = dst;
   ctx.value = NULL;
@@ -873,31 +877,7 @@ static lonejson_status lonejson__sse_finish_json_with_options(
   ctx.cb = event_cb;
   ctx.value_cb = NULL;
   ctx.user = user;
-  if (sse == NULL) {
-    return lonejson__set_error(error, LONEJSON_STATUS_INVALID_ARGUMENT, 0u, 0u,
-                               0u, "SSE parser is required");
-  }
-  if (sse->closed) {
-    return LONEJSON_STATUS_OK;
-  }
-  if (sse->saw_cr || sse->line.len != 0u) {
-    sse->saw_cr = 0;
-    {
-      lonejson_status status =
-          lonejson__sse_json_process_line(sse, &ctx, error);
-      lonejson__byte_reset(&sse->line);
-      if (status != LONEJSON_STATUS_OK) {
-        return status;
-      }
-    }
-  }
-  {
-    lonejson_status status = lonejson__sse_json_emit(sse, &ctx, error);
-    if (status == LONEJSON_STATUS_OK) {
-      sse->closed = 1;
-    }
-    return status;
-  }
+  return lonejson__sse_finish(sse, &ctx, error);
 }
 
 lonejson_status lonejson_sse_finish_json(
@@ -926,7 +906,7 @@ static lonejson_status lonejson__sse_push_json_value_with_options(
     lonejson_sse_json_value_event_fn event_cb, void *user,
     lonejson_error *error) {
   lonejson__sse_state *sse = lonejson__sse_state_mut(receiver);
-  lonejson__sse_json_ctx ctx;
+  lonejson__sse_ctx ctx;
 
   if (value == NULL) {
     return lonejson__set_error(error, LONEJSON_STATUS_INVALID_ARGUMENT, 0u, 0u,
@@ -938,6 +918,7 @@ static lonejson_status lonejson__sse_push_json_value_with_options(
         error, LONEJSON_STATUS_INVALID_ARGUMENT, 0u, 0u, 0u,
         "allocator must provide either all callbacks or none");
   }
+  ctx.handler = NULL;
   ctx.map = NULL;
   ctx.dst = NULL;
   ctx.value = value;
@@ -947,7 +928,7 @@ static lonejson_status lonejson__sse_push_json_value_with_options(
   ctx.cb = NULL;
   ctx.value_cb = event_cb;
   ctx.user = user;
-  return lonejson__sse_push_json_impl(sse, &ctx, bytes, len, error);
+  return lonejson__sse_push(sse, &ctx, bytes, len, error);
 }
 
 LONEJSON__NOINLINE
@@ -978,7 +959,7 @@ static lonejson_status lonejson__sse_finish_json_value_with_options(
     lonejson_sse_json_value_event_fn event_cb, void *user,
     lonejson_error *error) {
   lonejson__sse_state *sse = lonejson__sse_state_mut(receiver);
-  lonejson__sse_json_ctx ctx;
+  lonejson__sse_ctx ctx;
 
   if (value == NULL) {
     return lonejson__set_error(error, LONEJSON_STATUS_INVALID_ARGUMENT, 0u, 0u,
@@ -990,6 +971,7 @@ static lonejson_status lonejson__sse_finish_json_value_with_options(
         error, LONEJSON_STATUS_INVALID_ARGUMENT, 0u, 0u, 0u,
         "allocator must provide either all callbacks or none");
   }
+  ctx.handler = NULL;
   ctx.map = NULL;
   ctx.dst = NULL;
   ctx.value = value;
@@ -999,31 +981,7 @@ static lonejson_status lonejson__sse_finish_json_value_with_options(
   ctx.cb = NULL;
   ctx.value_cb = event_cb;
   ctx.user = user;
-  if (sse == NULL) {
-    return lonejson__set_error(error, LONEJSON_STATUS_INVALID_ARGUMENT, 0u, 0u,
-                               0u, "SSE parser is required");
-  }
-  if (sse->closed) {
-    return LONEJSON_STATUS_OK;
-  }
-  if (sse->saw_cr || sse->line.len != 0u) {
-    sse->saw_cr = 0;
-    {
-      lonejson_status status =
-          lonejson__sse_json_process_line(sse, &ctx, error);
-      lonejson__byte_reset(&sse->line);
-      if (status != LONEJSON_STATUS_OK) {
-        return status;
-      }
-    }
-  }
-  {
-    lonejson_status status = lonejson__sse_json_emit(sse, &ctx, error);
-    if (status == LONEJSON_STATUS_OK) {
-      sse->closed = 1;
-    }
-    return status;
-  }
+  return lonejson__sse_finish(sse, &ctx, error);
 }
 
 lonejson_status
@@ -1052,13 +1010,10 @@ void lonejson_sse_close(lonejson_sse *receiver) {
   if (sse == NULL) {
     return;
   }
-  lonejson__byte_free(&sse->line, &sse->allocator);
+  lonejson__sse_abort_event(sse);
+  lonejson__byte_free(&sse->field_value, &sse->allocator);
   lonejson__byte_free(&sse->event, &sse->allocator);
   lonejson__byte_free(&sse->id, &sse->allocator);
-  if (sse->json_parser_active) {
-    lonejson_parser_destroy(&sse->json_parser);
-  }
-  lonejson__sse_json_release_runtime(sse);
   lonejson__buffer_free(&sse->allocator, sse, sizeof(*sse));
 }
 

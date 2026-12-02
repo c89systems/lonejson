@@ -127,13 +127,15 @@ static LONEJSON__INLINE lonejson_status lonejson__append_unicode_codepoint(
   size_t utf8_len;
 
   if (parser->string_capture_mode == LONEJSON_STRING_CAPTURE_TOKEN) {
-    if (!lonejson__utf8_append(&parser->token, cp)) {
+    if (lonejson__utf8_append(&parser->token, cp)) {
+      return LONEJSON_STATUS_OK;
+    }
+    if (!parser->lex_is_key) {
       return lonejson__set_error(
           &parser->error, LONEJSON_STATUS_ALLOCATION_FAILED,
           parser->error.offset, parser->error.line, parser->error.column,
           "failed to append unicode escape");
     }
-    return LONEJSON_STATUS_OK;
   }
   if (parser->string_capture_mode == LONEJSON_STRING_CAPTURE_DIRECT &&
       parser->direct_string_dst == NULL) {
@@ -162,6 +164,11 @@ static LONEJSON__INLINE lonejson_status lonejson__append_unicode_codepoint(
         &parser->error, LONEJSON_STATUS_INVALID_JSON, parser->error.offset,
         parser->error.line, parser->error.column, "invalid unicode codepoint");
   }
+  if (parser->string_capture_mode == LONEJSON_STRING_CAPTURE_TOKEN ||
+      parser->string_capture_mode == LONEJSON_STRING_CAPTURE_MAPPED_KEY) {
+    lonejson__match_key_chunk(parser, utf8, utf8_len);
+    return LONEJSON_STATUS_OK;
+  }
   if (parser->string_capture_mode == LONEJSON_STRING_CAPTURE_DIRECT) {
     if (cp == 0u) {
       return lonejson__direct_string_reject_nul(parser);
@@ -189,15 +196,27 @@ static LONEJSON__INLINE lonejson_status lonejson__append_unicode_codepoint(
       parser->error.line, parser->error.column, "invalid unicode append mode");
 }
 
+static LONEJSON__NOINLINE lonejson_status lonejson__string_token_overflow(
+    lonejson_parser *parser, const unsigned char *data, size_t len) {
+  if (parser->lex_is_key) {
+    lonejson__match_key_chunk(parser, data, len);
+    return LONEJSON_STATUS_OK;
+  }
+  return lonejson__set_error(&parser->error, LONEJSON_STATUS_ALLOCATION_FAILED,
+                             parser->error.offset, parser->error.line,
+                             parser->error.column, "failed to append string");
+}
+
 static LONEJSON__INLINE lonejson_status
 lonejson__append_string_byte(lonejson_parser *parser, unsigned char ch) {
   if (parser->string_capture_mode == LONEJSON_STRING_CAPTURE_TOKEN) {
     return lonejson__scratch_append(&parser->token, (char)ch)
                ? LONEJSON_STATUS_OK
-               : lonejson__set_error(
-                     &parser->error, LONEJSON_STATUS_ALLOCATION_FAILED,
-                     parser->error.offset, parser->error.line,
-                     parser->error.column, "failed to append string");
+               : lonejson__string_token_overflow(parser, &ch, 1u);
+  }
+  if (parser->string_capture_mode == LONEJSON_STRING_CAPTURE_MAPPED_KEY) {
+    lonejson__match_key_chunk(parser, &ch, 1u);
+    return LONEJSON_STATUS_OK;
   }
   if (parser->string_capture_mode == LONEJSON_STRING_CAPTURE_DIRECT) {
     if (ch == '\0') {
@@ -626,45 +645,90 @@ lonejson__consume_unicode_escape_direct_fast(lonejson_parser *parser,
   return lonejson__direct_string_append_codepoint(parser, cp);
 }
 
-/* Hold at most one raw code point so callbacks only receive complete UTF-8. */
+static LONEJSON__INLINE unsigned int lonejson__utf8_width(unsigned char lead) {
+  if (lead < 0xC2u) {
+    return 0u;
+  }
+  if (lead <= 0xDFu) {
+    return 2u;
+  }
+  if (lead <= 0xEFu) {
+    return 3u;
+  }
+  return lead <= 0xF4u ? 4u : 0u;
+}
+
+static LONEJSON__INLINE int lonejson__utf8_continuation(unsigned char lead,
+                                                        unsigned int index,
+                                                        unsigned char byte) {
+  if (byte < 0x80u || byte > 0xBFu) {
+    return 0;
+  }
+  if (index == 1u) {
+    switch (lead) {
+    case 0xE0u:
+      return byte >= 0xA0u;
+    case 0xEDu:
+      return byte <= 0x9Fu;
+    case 0xF0u:
+      return byte >= 0x90u;
+    case 0xF4u:
+      return byte <= 0x8Fu;
+    }
+  }
+  return 1;
+}
+
+/* Find a validated run suitable for one callback directly from the input.
+ * The ordinary ASCII scanner has already handled the leading ASCII bytes. */
+static LONEJSON__NOINLINE size_t
+lonejson__visit_utf8_span(const unsigned char *data, size_t len) {
+  size_t pos = 0u;
+
+  while (pos < len) {
+    unsigned char lead = data[pos];
+    unsigned int width, i;
+
+    if (lead < 0x80u) {
+      if (lead < 0x20u || lead == '"' || lead == '\\') {
+        break;
+      }
+      ++pos;
+      /* Mixed text can alternate between ASCII and multibyte code points.
+       * Keep isolated ASCII bytes on the scalar path. */
+      if (pos < len && data[pos] < 0x80u) {
+        pos += lonejson__plain_string_span(data + pos, len - pos, 1);
+      }
+      continue;
+    }
+    width = lonejson__utf8_width(lead);
+    if (width == 0u || width > len - pos) {
+      break;
+    }
+    for (i = 1u; i < width; ++i) {
+      if (!lonejson__utf8_continuation(lead, i, data[pos + i])) {
+        return pos;
+      }
+    }
+    pos += width;
+  }
+  return pos;
+}
+
+/* Hold at most one code point across pushes. */
 static lonejson_status lonejson__visit_utf8_byte(lonejson_parser *parser,
                                                  unsigned char byte,
                                                  size_t *pos) {
   unsigned int length = parser->visit_utf8_len;
 
   if (length == 0u) {
-    if (byte >= 0xC2u && byte <= 0xDFu) {
-      parser->visit_utf8_expected = 2u;
-    } else if (byte >= 0xE0u && byte <= 0xEFu) {
-      parser->visit_utf8_expected = 3u;
-    } else if (byte >= 0xF0u && byte <= 0xF4u) {
-      parser->visit_utf8_expected = 4u;
-    } else {
+    parser->visit_utf8_expected = lonejson__utf8_width(byte);
+    if (parser->visit_utf8_expected == 0u) {
       goto invalid;
     }
-  } else {
-    unsigned int min_byte = 0x80u;
-    unsigned int max_byte = 0xBFu;
-
-    if (length == 1u) {
-      switch (parser->visit_utf8[0]) {
-      case 0xE0u:
-        min_byte = 0xA0u;
-        break;
-      case 0xEDu:
-        max_byte = 0x9Fu;
-        break;
-      case 0xF0u:
-        min_byte = 0x90u;
-        break;
-      case 0xF4u:
-        max_byte = 0x8Fu;
-        break;
-      }
-    }
-    if (byte < min_byte || byte > max_byte) {
-      goto invalid;
-    }
+  } else if (!lonejson__utf8_continuation(parser->visit_utf8[0], length,
+                                          byte)) {
+    goto invalid;
   }
   parser->visit_utf8[length++] = byte;
   parser->visit_utf8_len = length;
@@ -719,11 +783,28 @@ lonejson__consume_string_fast(lonejson_parser *parser,
     }
     pos = 0u;
   }
-  plain_limit = parser->visit_callback_error != NULL ? 0x80u : 0x100u;
+  /* Key and string visitors need complete code points even when an outer
+   * framer feeds the parser and callbacks cannot pause it. */
+  plain_limit =
+      parser->string_capture_mode == LONEJSON_STRING_CAPTURE_JSON_VISITOR &&
+              lonejson__json_value_parse_visitor_active(parser)
+          ? 0x80u
+          : 0x100u;
   while (pos < avail && !parser->visit_paused) {
-    size_t start;
+    size_t start = pos;
 
-    if (bytes[pos] >= plain_limit || parser->visit_utf8_len != 0u) {
+    if (used != NULL) {
+      *used = pos;
+    }
+    if (parser->visit_utf8_len == 0u) {
+      pos += lonejson__plain_string_span(bytes + pos, avail - pos,
+                                         plain_limit == 0x80u);
+      if (pos < avail && bytes[pos] >= plain_limit) {
+        pos += lonejson__visit_utf8_span(bytes + pos, avail - pos);
+      }
+    }
+    if (pos == start &&
+        (bytes[pos] >= plain_limit || parser->visit_utf8_len != 0u)) {
       lonejson_status status =
           lonejson__visit_utf8_byte(parser, bytes[pos], &pos);
 
@@ -735,20 +816,15 @@ lonejson__consume_string_fast(lonejson_parser *parser,
       }
       continue;
     }
-    start = pos;
-    if (used != NULL) {
-      *used = pos;
-    }
-    pos += lonejson__plain_string_span(bytes + pos, avail - pos,
-                                       plain_limit == 0x80u);
     if (pos != start) {
       if (parser->string_capture_mode == LONEJSON_STRING_CAPTURE_TOKEN) {
         if (!lonejson__scratch_append_bytes(&parser->token, bytes + start,
                                             pos - start)) {
-          return lonejson__set_error(
-              &parser->error, LONEJSON_STATUS_ALLOCATION_FAILED,
-              parser->error.offset, parser->error.line, parser->error.column,
-              "failed to append string");
+          lonejson_status status = lonejson__string_token_overflow(
+              parser, bytes + start, pos - start);
+          if (status != LONEJSON_STATUS_OK) {
+            return status;
+          }
         }
       } else if (parser->string_capture_mode ==
                  LONEJSON_STRING_CAPTURE_DIRECT) {
@@ -771,6 +847,9 @@ lonejson__consume_string_fast(lonejson_parser *parser,
         if (status != LONEJSON_STATUS_OK) {
           return status;
         }
+      } else if (parser->string_capture_mode ==
+                 LONEJSON_STRING_CAPTURE_MAPPED_KEY) {
+        lonejson__match_key_chunk(parser, bytes + start, pos - start);
       } else {
         return lonejson__set_error(
             &parser->error, LONEJSON_STATUS_INTERNAL_ERROR,
@@ -1039,7 +1118,8 @@ static lonejson_status lonejson__parser_consume_char(lonejson_parser *parser,
                                    parser->error.column,
                                    "unterminated unicode surrogate pair");
       }
-      if (parser->string_capture_mode == LONEJSON_STRING_CAPTURE_TOKEN) {
+      if (parser->string_capture_mode == LONEJSON_STRING_CAPTURE_TOKEN ||
+          parser->string_capture_mode == LONEJSON_STRING_CAPTURE_MAPPED_KEY) {
         return lonejson__deliver_token(parser, LONEJSON_LEX_STRING);
       }
       if (parser->string_capture_mode == LONEJSON_STRING_CAPTURE_DIRECT) {
@@ -1056,9 +1136,10 @@ static lonejson_status lonejson__parser_consume_char(lonejson_parser *parser,
                    : lonejson__deliver_token(parser, LONEJSON_LEX_STRING);
       }
       if (parser->string_capture_mode == LONEJSON_STRING_CAPTURE_STREAM) {
-        return lonejson__stream_value_finish(parser) == LONEJSON_STATUS_OK
+        lonejson_status status = lonejson__stream_value_finish(parser);
+        return status == LONEJSON_STATUS_OK
                    ? lonejson__deliver_token(parser, LONEJSON_LEX_STRING)
-                   : parser->error.code;
+                   : status;
       }
       if (parser->string_capture_mode == LONEJSON_STRING_CAPTURE_DISCARD) {
         return lonejson__deliver_token(parser, LONEJSON_LEX_STRING);
@@ -1077,34 +1158,7 @@ static lonejson_status lonejson__parser_consume_char(lonejson_parser *parser,
     if (parser->stream_value_active) {
       return lonejson__stream_value_append(parser, &ch, 1u);
     }
-    return lonejson__scratch_append(&parser->token, (char)ch)
-               ? LONEJSON_STATUS_OK
-               : lonejson__set_error(
-                     &parser->error, LONEJSON_STATUS_ALLOCATION_FAILED,
-                     parser->error.offset, parser->error.line,
-                     parser->error.column, "failed to append string");
-  }
-
-  if (parser->lex_mode == LONEJSON_LEX_NUMBER) {
-    if (lonejson__is_digit(ch) || ch == '+' || ch == '-' || ch == '.' ||
-        ch == 'e' || ch == 'E') {
-      return lonejson__scratch_append(&parser->token, (char)ch)
-                 ? LONEJSON_STATUS_OK
-                 : lonejson__set_error(
-                       &parser->error, LONEJSON_STATUS_ALLOCATION_FAILED,
-                       parser->error.offset, parser->error.line,
-                       parser->error.column, "failed to append number");
-    }
-    parser->lex_mode = LONEJSON_LEX_NONE;
-    if (lonejson__deliver_token(parser, LONEJSON_LEX_NUMBER) !=
-        LONEJSON_STATUS_OK) {
-      return parser->error.code;
-    }
-    /* This delimiter already advanced the source position. Process it in
-     * the completed value's parent without counting the byte a second time. */
-    frame = (parser->frame_count != 0u)
-                ? &parser->frames[parser->frame_count - 1u]
-                : NULL;
+    return lonejson__append_string_byte(parser, ch);
   }
 
   if (parser->lex_mode == LONEJSON_LEX_TRUE) {
@@ -1291,18 +1345,7 @@ static lonejson_status lonejson__parser_consume_char(lonejson_parser *parser,
                                    parser->error.column, "expected object key");
       }
       frame->after_comma = 0;
-      parser->lex_mode = LONEJSON_LEX_STRING;
-      parser->lex_is_key = 1;
-      parser->lex_escape = 0;
-      parser->unicode_pending_high = 0u;
-      parser->unicode_digits_needed = 0;
-      if (!lonejson__prepare_token(parser)) {
-        return lonejson__set_error(&parser->error, LONEJSON_STATUS_OVERFLOW,
-                                   parser->error.offset, parser->error.line,
-                                   parser->error.column,
-                                   "parser workspace exhausted by token");
-      }
-      return LONEJSON_STATUS_OK;
+      return lonejson__begin_string_lex(parser, 1);
     case LONEJSON_FRAME_OBJECT_COLON:
       if (ch != ':') {
         return lonejson__set_error(&parser->error, LONEJSON_STATUS_INVALID_JSON,
@@ -1608,10 +1651,26 @@ static LONEJSON__NOINLINE lonejson_status lonejson__begin_ignored_number(
   return lonejson__complete_parent_after_value(parser);
 }
 
+/* A callback can return a failure without populating its error output. */
+static LONEJSON__NOINLINE lonejson_status
+lonejson__parser_fail(lonejson_parser *parser, lonejson_status status) {
+  parser->failed = 1;
+  if (parser->error.code == LONEJSON_STATUS_OK) {
+    parser->error.code = status;
+    if (parser->error.message[0] == '\0') {
+      lonejson__set_error(&parser->error, status, parser->error.offset,
+                          parser->error.line, parser->error.column, "%s",
+                          lonejson_status_string(status));
+    }
+  }
+  return status;
+}
+
 static LONEJSON__HOT lonejson_status
 lonejson__parser_feed_bytes(lonejson_parser *parser, const unsigned char *bytes,
                             size_t len, size_t *consumed, int stop_at_root) {
   size_t i;
+  lonejson_status status;
 
   if (parser == NULL || (bytes == NULL && len != 0u)) {
     return lonejson__set_error(parser ? &parser->error : NULL,
@@ -1625,8 +1684,6 @@ lonejson__parser_feed_bytes(lonejson_parser *parser, const unsigned char *bytes,
   i = 0u;
   while (i < len && !parser->visit_paused &&
          parser->visit_number_phase == LONEJSON__VISIT_NUMBER_NONE) {
-    lonejson_status status;
-
     if (stop_at_root && lonejson__parser_root_complete(parser)) {
       break;
     }
@@ -1637,14 +1694,10 @@ lonejson__parser_feed_bytes(lonejson_parser *parser, const unsigned char *bytes,
       size_t used = 0u;
 
       status = lonejson__consume_string_fast(parser, bytes + i, len - i, &used);
-      if (status != LONEJSON_STATUS_OK && status != LONEJSON_STATUS_TRUNCATED) {
-        parser->failed = 1;
-        if (consumed != NULL) {
-          *consumed = i + used;
-        }
-        return status;
-      }
       i += used;
+      if (status != LONEJSON_STATUS_OK && status != LONEJSON_STATUS_TRUNCATED) {
+        goto failed;
+      }
       if (parser->lex_mode == LONEJSON_LEX_NONE) {
         lonejson__parser_note_workspace_usage(parser);
         continue;
@@ -1671,15 +1724,12 @@ lonejson__parser_feed_bytes(lonejson_parser *parser, const unsigned char *bytes,
       if (i != start) {
         if (!lonejson__scratch_append_bytes(&parser->token, bytes + start,
                                             i - start)) {
-          parser->failed = 1;
           status = lonejson__set_error(
               &parser->error, LONEJSON_STATUS_ALLOCATION_FAILED,
               parser->error.offset, parser->error.line, parser->error.column,
               "failed to append number");
-          if (consumed != NULL) {
-            *consumed = start;
-          }
-          return status;
+          i = start;
+          goto failed;
         }
         parser->error.offset += i - start;
         parser->error.column += i - start;
@@ -1687,32 +1737,24 @@ lonejson__parser_feed_bytes(lonejson_parser *parser, const unsigned char *bytes,
       }
       if (i == scan_end && i < len &&
           lonejson__is_number_token_byte(bytes[i])) {
-        parser->failed = 1;
-        if (consumed != NULL) {
-          *consumed = i;
-        }
-        return lonejson__set_error(&parser->error, LONEJSON_STATUS_OVERFLOW,
-                                   parser->error.offset, parser->error.line,
-                                   parser->error.column,
-                                   "JSON number exceeds maximum byte limit");
+        status = lonejson__set_error(&parser->error, LONEJSON_STATUS_OVERFLOW,
+                                     parser->error.offset, parser->error.line,
+                                     parser->error.column,
+                                     "JSON number exceeds maximum byte limit");
+        goto failed;
       }
       if (i == len) {
         break;
       }
-      if (i != start || parser->visit_callback_error != NULL) {
-        parser->lex_mode = LONEJSON_LEX_NONE;
-        status = lonejson__deliver_token(parser, LONEJSON_LEX_NUMBER);
-        if (status != LONEJSON_STATUS_OK &&
-            status != LONEJSON_STATUS_TRUNCATED) {
-          parser->failed = 1;
-          if (consumed != NULL) {
-            *consumed = i;
-          }
-          return status;
-        }
-        lonejson__parser_note_workspace_usage(parser);
-        continue;
+      /* Finish the token before consuming its delimiter, even if the
+       * delimiter is the first byte of this feed. */
+      parser->lex_mode = LONEJSON_LEX_NONE;
+      status = lonejson__deliver_token(parser, LONEJSON_LEX_NUMBER);
+      if (status != LONEJSON_STATUS_OK && status != LONEJSON_STATUS_TRUNCATED) {
+        goto failed;
       }
+      lonejson__parser_note_workspace_usage(parser);
+      continue;
     }
 
     if (parser->lex_mode == LONEJSON_LEX_NONE && parser->frame_count != 0u) {
@@ -1728,11 +1770,8 @@ lonejson__parser_feed_bytes(lonejson_parser *parser, const unsigned char *bytes,
           status = lonejson__begin_string_lex(parser, 1);
           if (status != LONEJSON_STATUS_OK &&
               status != LONEJSON_STATUS_TRUNCATED) {
-            parser->failed = 1;
-            if (consumed != NULL) {
-              *consumed = i + 1u;
-            }
-            return status;
+            i += 1u;
+            goto failed;
           }
           i++;
           continue;
@@ -1754,11 +1793,8 @@ lonejson__parser_feed_bytes(lonejson_parser *parser, const unsigned char *bytes,
                   parser->error.offset, parser->error.line,
                   parser->error.column, "field '%s' is not an array",
                   active->pending_field->json_key);
-              parser->failed = 1;
-              if (consumed != NULL) {
-                *consumed = i + 1u;
-              }
-              return status;
+              i += 1u;
+              goto failed;
             }
             status = lonejson__begin_string_value_lex(
                 parser, active->pending_field,
@@ -1768,11 +1804,8 @@ lonejson__parser_feed_bytes(lonejson_parser *parser, const unsigned char *bytes,
                     : NULL);
             if (status != LONEJSON_STATUS_OK &&
                 status != LONEJSON_STATUS_TRUNCATED) {
-              parser->failed = 1;
-              if (consumed != NULL) {
-                *consumed = i + 1u;
-              }
-              return status;
+              i += 1u;
+              goto failed;
             }
             i++;
             continue;
@@ -1787,11 +1820,8 @@ lonejson__parser_feed_bytes(lonejson_parser *parser, const unsigned char *bytes,
               status = lonejson__begin_number_lex(parser, bytes[i]);
             if (status != LONEJSON_STATUS_OK &&
                 status != LONEJSON_STATUS_TRUNCATED) {
-              parser->failed = 1;
-              if (consumed != NULL) {
-                *consumed = i + number_used;
-              }
-              return status;
+              i += number_used;
+              goto failed;
             }
             i += number_used;
             continue;
@@ -1805,11 +1835,8 @@ lonejson__parser_feed_bytes(lonejson_parser *parser, const unsigned char *bytes,
                 bytes[i]);
             if (status != LONEJSON_STATUS_OK &&
                 status != LONEJSON_STATUS_TRUNCATED) {
-              parser->failed = 1;
-              if (consumed != NULL) {
-                *consumed = i + 1u;
-              }
-              return status;
+              i += 1u;
+              goto failed;
             }
             i++;
             continue;
@@ -1821,11 +1848,8 @@ lonejson__parser_feed_bytes(lonejson_parser *parser, const unsigned char *bytes,
                 !parser->json_stream_parse_visitor_active) {
               status = lonejson__json_value_emit(parser, ",", 1u);
               if (status != LONEJSON_STATUS_OK) {
-                parser->failed = 1;
-                if (consumed != NULL) {
-                  *consumed = i + 1u;
-                }
-                return status;
+                i += 1u;
+                goto failed;
               }
             }
             active->state = LONEJSON_FRAME_OBJECT_KEY_OR_END;
@@ -1837,11 +1861,8 @@ lonejson__parser_feed_bytes(lonejson_parser *parser, const unsigned char *bytes,
             status = lonejson__finalize_object(parser);
             if (status != LONEJSON_STATUS_OK &&
                 status != LONEJSON_STATUS_TRUNCATED) {
-              parser->failed = 1;
-              if (consumed != NULL) {
-                *consumed = i + 1u;
-              }
-              return status;
+              i += 1u;
+              goto failed;
             }
             lonejson__parser_note_workspace_usage(parser);
             i++;
@@ -1858,11 +1879,8 @@ lonejson__parser_feed_bytes(lonejson_parser *parser, const unsigned char *bytes,
                   : NULL);
           if (status != LONEJSON_STATUS_OK &&
               status != LONEJSON_STATUS_TRUNCATED) {
-            parser->failed = 1;
-            if (consumed != NULL) {
-              *consumed = i + 1u;
-            }
-            return status;
+            i += 1u;
+            goto failed;
           }
           i++;
           continue;
@@ -1877,11 +1895,8 @@ lonejson__parser_feed_bytes(lonejson_parser *parser, const unsigned char *bytes,
             status = lonejson__begin_number_lex(parser, bytes[i]);
           if (status != LONEJSON_STATUS_OK &&
               status != LONEJSON_STATUS_TRUNCATED) {
-            parser->failed = 1;
-            if (consumed != NULL) {
-              *consumed = i + number_used;
-            }
-            return status;
+            i += number_used;
+            goto failed;
           }
           i += number_used;
           continue;
@@ -1895,11 +1910,8 @@ lonejson__parser_feed_bytes(lonejson_parser *parser, const unsigned char *bytes,
               bytes[i]);
           if (status != LONEJSON_STATUS_OK &&
               status != LONEJSON_STATUS_TRUNCATED) {
-            parser->failed = 1;
-            if (consumed != NULL) {
-              *consumed = i + 1u;
-            }
-            return status;
+            i += 1u;
+            goto failed;
           }
           i++;
           continue;
@@ -1911,11 +1923,8 @@ lonejson__parser_feed_bytes(lonejson_parser *parser, const unsigned char *bytes,
               !parser->json_stream_parse_visitor_active) {
             status = lonejson__json_value_emit(parser, ",", 1u);
             if (status != LONEJSON_STATUS_OK) {
-              parser->failed = 1;
-              if (consumed != NULL) {
-                *consumed = i + 1u;
-              }
-              return status;
+              i += 1u;
+              goto failed;
             }
           }
           active->state = LONEJSON_FRAME_ARRAY_VALUE_OR_END;
@@ -1927,11 +1936,8 @@ lonejson__parser_feed_bytes(lonejson_parser *parser, const unsigned char *bytes,
           status = lonejson__finalize_array(parser);
           if (status != LONEJSON_STATUS_OK &&
               status != LONEJSON_STATUS_TRUNCATED) {
-            parser->failed = 1;
-            if (consumed != NULL) {
-              *consumed = i + 1u;
-            }
-            return status;
+            i += 1u;
+            goto failed;
           }
           lonejson__parser_note_workspace_usage(parser);
           i++;
@@ -1958,11 +1964,8 @@ lonejson__parser_feed_bytes(lonejson_parser *parser, const unsigned char *bytes,
 
     status = lonejson__parser_consume_char(parser, bytes[i]);
     if (status != LONEJSON_STATUS_OK && status != LONEJSON_STATUS_TRUNCATED) {
-      parser->failed = 1;
-      if (consumed != NULL) {
-        *consumed = i + 1u;
-      }
-      return status;
+      i += 1u;
+      goto failed;
     }
     lonejson__parser_note_workspace_usage(parser);
     i++;
@@ -1973,4 +1976,10 @@ lonejson__parser_feed_bytes(lonejson_parser *parser, const unsigned char *bytes,
   }
   return parser->error.truncated ? LONEJSON_STATUS_TRUNCATED
                                  : LONEJSON_STATUS_OK;
+
+failed:
+  if (consumed != NULL) {
+    *consumed = i;
+  }
+  return lonejson__parser_fail(parser, status);
 }

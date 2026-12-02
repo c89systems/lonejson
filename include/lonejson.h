@@ -1891,7 +1891,7 @@ typedef lonejson_status (*lonejson_array_stream_item_fn)(void *user, void *dst);
  */
 typedef lonejson_status (*lonejson_array_stream_string_fn)(
     void *user, const char *data, size_t len, lonejson_error *error);
-/** Incremental Server-Sent Events parser receiver. */
+/* Library-owned receiver for incremental Server-Sent Events. */
 typedef struct lonejson_sse lonejson_sse;
 /** Incremental MIME multipart parser receiver. */
 typedef struct lonejson_multipart lonejson_multipart;
@@ -2094,75 +2094,72 @@ typedef struct lonejson_header {
   char *value;
 } lonejson_header;
 
-/** Limits and allocator selection for incremental SSE parsing. Zero limit
- * fields use the library defaults. `lonejson_sse_push` streams `data:` field
- * bytes to the caller as lines arrive; `lonejson_sse_push_json` streams
- * selected `data:` fields into the JSON parser as lines arrive.
+/* Limits and allocator selection for incremental SSE parsing. Zero limit
+ * fields use the library defaults. The framer delivers data during push,
+ * including before a physical line ends, and retains bounded metadata.
  */
 typedef struct lonejson_sse_options {
-  /** Maximum bytes accepted in one physical SSE line. Default: 64 KiB. */
+  /* Maximum bytes of a physical line, excluding its terminator. Defaults
+   * to 64 KiB. */
   size_t max_line_bytes;
-  /** Maximum concatenated `data:` bytes accepted for one plain SSE event.
-   * Default: 1 MiB. `lonejson_sse_push` counts these bytes while streaming
-   * them instead of retaining the complete event body. */
+  /* Maximum joined `data:` bytes per raw or selected JSON event, including
+   * inserted LFs. Defaults to 1 MiB. */
   size_t max_event_data_bytes;
-  /** Maximum bytes retained in each parser-owned metadata buffer. Default: 1
-   * MiB. */
+  /* Maximum value bytes per metadata buffer. Defaults to 1 MiB. */
   size_t max_buffered_bytes;
-  /** Optional allocator used for parser-owned buffers. */
+  /* Optional allocator used for parser-owned buffers. */
   const lonejson_allocator *allocator;
 } lonejson_sse_options;
 
-/** Metadata for one Server-Sent Event. Field pointers are valid only during
- * the callback currently receiving them. `data_len` is the number of streamed
- * data bytes for the event, including SSE-inserted newlines between multiple
- * `data:` fields.
+/* Metadata for one Server-Sent Event. Field pointers are borrowed for the
+ * callback. The end or decoded-event callback sees final metadata.
  */
 typedef struct lonejson_sse_event {
-  /** Optional SSE `event:` field, or `NULL` when the event has no type. */
+  /* SSE `event:` name, or an empty string for an unnamed event. */
   const char *event;
-  /** Optional SSE `id:` field, or `NULL` when the event has no id. */
+  /* SSE `id:` value. An absent ID may be NULL or an empty string. */
   const char *id;
-  /** Number of streamed `data:` bytes delivered for this event. */
+  /* Joined `data:` bytes delivered so far, including inserted LFs. */
   size_t data_len;
-  /** Parsed SSE `retry:` value in milliseconds when `has_retry` is non-zero. */
+  /* Parsed SSE `retry:` value in milliseconds when `has_retry` is non-zero. */
   unsigned long retry_ms;
-  /** Non-zero when the event supplied a valid `retry:` field. */
+  /* Non-zero when the event supplied a valid `retry:` field. */
   int has_retry;
 } lonejson_sse_event;
 
-/** Streaming callbacks for `lonejson_sse_push`. `begin_event` is called before
- * the first data chunk, or at dispatch for metadata-only events; its metadata
- * reflects fields parsed so far. `end_event` receives the final metadata for
- * the dispatched event.
+/* Streaming callbacks for `lonejson_sse_push`. Return OK to continue.
+ * Earlier data chunks may have been delivered when a later push fails.
+ * Treat an event as complete after a successful `end_event`.
  */
 typedef struct lonejson_sse_handler {
-  /** Called before data delivery for an event, or at dispatch for metadata-only
-   * events. */
+  /* Called before data delivery or at dispatch for metadata-only events.
+   * Metadata reflects the fields parsed so far. */
   lonejson_status (*begin_event)(void *user, const lonejson_sse_event *event,
                                  lonejson_error *error);
-  /** Delivers one streamed chunk of concatenated SSE event data. */
+  /* Delivers joined `data:` bytes, with one LF between fields. Chunks may
+   * split a physical line or UTF-8 code point. Bytes are borrowed for the
+   * callback. */
   lonejson_status (*data_chunk)(void *user, const void *bytes, size_t len,
                                 lonejson_error *error);
-  /** Called after all data chunks for one event have been delivered. */
+  /* Called at dispatch with final metadata and total joined payload size. */
   lonejson_status (*end_event)(void *user, const lonejson_sse_event *event,
                                lonejson_error *error);
 } lonejson_sse_handler;
 
-/** Controls JSON decoding for SSE events. When `event_names` is non-NULL and
+/* Controls JSON decoding for SSE events. When `event_names` is non-NULL and
  * `event_name_count` is non-zero, only matching event names are decoded.
  * Events without an explicit SSE `event:` field match the empty string. For
  * filtered streaming, the `event:` field must arrive before the first `data:`
  * field in that event.
  */
 typedef struct lonejson_sse_json_options {
-  /** Optional allow-list of event names to decode as JSON. */
+  /* Optional allow-list of event names to decode as JSON. */
   const char *const *event_names;
-  /** Number of entries in `event_names`. */
+  /* Number of entries in `event_names`. */
   size_t event_name_count;
 } lonejson_sse_json_options;
 
-/** Called after a selected SSE event's streamed JSON data has been decoded.
+/* Called after a selected SSE event's streamed JSON data has been decoded.
  * `event->data_len` is the number of JSON data bytes streamed to the parser,
  * including SSE-inserted newlines between multiple `data:` fields.
  */
@@ -2170,15 +2167,11 @@ typedef lonejson_status (*lonejson_sse_json_event_fn)(
     void *user, const lonejson_sse_event *event, void *dst,
     lonejson_error *error);
 
-/** Called after a selected SSE event's streamed JSON data has been decoded
- * into one configured `lonejson_json_value` handle. Prepare the handle with
- * `lonejson_json_value_set_parse_sink()`,
- * `lonejson_json_value_set_parse_visitor()`, or
- * `lonejson_json_value_enable_parse_capture()` before starting the SSE stream.
- * The same handle is reused for each selected event; lonejson preserves the
- * configured parse mode and clears only the per-event runtime payload between
- * events. `event->data_len` is the number of JSON data bytes streamed to the
- * parser, including SSE-inserted newlines between multiple `data:` fields.
+/* Called after the parser accepts the full JSON value for a selected event.
+ * Configure a parse sink, visitor, or explicit capture before feeding SSE.
+ * The handle keeps its parse configuration and clears its per-event runtime
+ * payload when decoding the next selected event. `event->data_len` includes
+ * the LFs inserted between `data:` fields.
  */
 typedef lonejson_status (*lonejson_sse_json_value_event_fn)(
     void *user, const lonejson_sse_event *event,
@@ -2440,14 +2433,16 @@ typedef struct lonejson_mapped_array_stream {
 #define LONEJSON_MAPPED_ARRAY_STREAM_INIT                                      \
   {{NULL, NULL, NULL, NULL}, 0, 0u, lonejson_mapped_array_stream_set_handler}
 
-/** Visitor callbacks for one arbitrary JSON value. String values and object
+/* Visitor callbacks for one arbitrary JSON value. String values and object
  * keys are delivered as decoded UTF-8 in chunks. Number values are delivered as
  * raw token bytes in chunks. Any callback may be `NULL` when the caller does
  * not need that event. Use `lonejson_default_value_visitor()` instead of
  * manual zeroing when you want the empty visitor state. The callback sequence
  * is balanced:
  * `object_begin/object_end`, `array_begin/array_end`, and matching
- * begin/chunk/end triplets for keys, strings, and numbers.
+ * begin/chunk/end triplets for keys, strings, and numbers. SSE JSON visitors
+ * and resumable visitors receive complete UTF-8 code points in each key and
+ * string chunk.
  */
 typedef struct lonejson_value_visitor {
   /** Called when an object begins. */
@@ -2995,47 +2990,50 @@ typedef lonejson_status (*lonejson_writer_producer_fn)(lonejson_writer *writer,
                                                        void *user,
                                                        lonejson_error *error);
 
-/** Library-owned SSE receiver, created by `lonejson_sse_open()`.
+/* Library-owned SSE receiver, created by `lonejson_sse_open()`.
  * Parser state stays private. Do not allocate or copy this shell; release it
  * through `close()`. JSON methods take the runtime after the receiver and
  * preserve the corresponding free functions' streaming and ownership rules.
  */
 struct lonejson_sse {
-  /** Feeds SSE bytes and delivers event chunks incrementally. */
+  /* Delivers SSE payload during push, including before a line ends. */
   lonejson_status (*push)(lonejson_sse *sse, const void *bytes, size_t len,
                           const lonejson_sse_handler *handler, void *user,
                           lonejson_error *error);
-  /** Dispatches a trailing event at EOF. */
+  /* Dispatches a trailing event at EOF. */
   lonejson_status (*finish)(lonejson_sse *sse,
                             const lonejson_sse_handler *handler, void *user,
                             lonejson_error *error);
-  /** Feeds SSE bytes into mapped JSON event decoding. */
+  /* Feeds selected `data:` bytes directly to the mapped JSON parser.
+   * See `lonejson_sse_push_json` for destination lifetime and dispatch. */
   lonejson_status (*push_json)(lonejson_sse *sse, lonejson *runtime,
                                const lonejson_map *map, void *dst,
                                const void *bytes, size_t len,
                                const lonejson_sse_json_options *options,
                                lonejson_sse_json_event_fn event_cb, void *user,
                                lonejson_error *error);
-  /** Finishes mapped JSON event decoding. */
+  /* Finishes mapped JSON event decoding. */
   lonejson_status (*finish_json)(lonejson_sse *sse, lonejson *runtime,
                                  const lonejson_map *map, void *dst,
                                  const lonejson_sse_json_options *options,
                                  lonejson_sse_json_event_fn event_cb,
                                  void *user, lonejson_error *error);
-  /** Feeds SSE bytes into arbitrary JSON event decoding. */
+  /* Feeds selected `data:` bytes to a configured JSON value handle.
+   * See `lonejson_sse_push_json_value` for visitor and dispatch behavior. */
   lonejson_status (*push_json_value)(lonejson_sse *sse, lonejson *runtime,
                                      lonejson_json_value *value,
                                      const void *bytes, size_t len,
                                      const lonejson_sse_json_options *options,
                                      lonejson_sse_json_value_event_fn event_cb,
                                      void *user, lonejson_error *error);
-  /** Finishes arbitrary JSON event decoding. */
+  /* Finishes arbitrary JSON event decoding. */
   lonejson_status (*finish_json_value)(
       lonejson_sse *sse, lonejson *runtime, lonejson_json_value *value,
       const lonejson_sse_json_options *options,
       lonejson_sse_json_value_event_fn event_cb, void *user,
       lonejson_error *error);
-  /** Releases the parser and its owned resources. */
+  /* Releases the receiver. Keep any active JSON destination valid through
+   * this call. */
   void (*close)(lonejson_sse *sse);
 };
 
@@ -3298,26 +3296,28 @@ struct lonejson {
   lonejson_array_stream *(*array_stream_open_push)(lonejson *runtime,
                                                    const char *path,
                                                    lonejson_error *error);
-  /** Pushes SSE bytes into mapped JSON event decoding. */
+  /* Streams selected SSE payload into a mapped destination. See
+   * `lonejson_sse_push_json`. */
   lonejson_status (*sse_push_json)(lonejson *runtime, lonejson_sse *sse,
                                    const lonejson_map *map, void *dst,
                                    const void *bytes, size_t len,
                                    const lonejson_sse_json_options *options,
                                    lonejson_sse_json_event_fn event_cb,
                                    void *user, lonejson_error *error);
-  /** Finishes mapped SSE JSON event decoding. */
+  /* Finishes mapped SSE JSON event decoding. */
   lonejson_status (*sse_finish_json)(lonejson *runtime, lonejson_sse *sse,
                                      const lonejson_map *map, void *dst,
                                      const lonejson_sse_json_options *options,
                                      lonejson_sse_json_event_fn event_cb,
                                      void *user, lonejson_error *error);
-  /** Pushes SSE bytes into arbitrary JSON event decoding. */
+  /* Streams selected SSE payload into a configured JSON value handle.
+   * See `lonejson_sse_push_json_value`. */
   lonejson_status (*sse_push_json_value)(
       lonejson *runtime, lonejson_sse *sse, lonejson_json_value *value,
       const void *bytes, size_t len, const lonejson_sse_json_options *options,
       lonejson_sse_json_value_event_fn event_cb, void *user,
       lonejson_error *error);
-  /** Finishes arbitrary SSE JSON event decoding. */
+  /* Finishes arbitrary SSE JSON event decoding. */
   lonejson_status (*sse_finish_json_value)(
       lonejson *runtime, lonejson_sse *sse, lonejson_json_value *value,
       const lonejson_sse_json_options *options,
@@ -6008,24 +6008,30 @@ lonejson_status lonejson_value_rewrite_selector_path(
     const lonejson_value_rewrite_selector_options *options,
     lonejson_error *error);
 
-/** Returns the default SSE parser options. */
+/* Returns the default SSE parser options. */
 lonejson_sse_options lonejson_default_sse_options(void);
-/** Opens an incremental Server-Sent Events parser. */
+/* Opens an incremental Server-Sent Events parser. */
 lonejson_sse *lonejson_sse_open(const lonejson_sse_options *options,
                                 lonejson_error *error);
-/** Pushes arbitrary SSE bytes and streams zero or more event payload chunks. */
+/* Pushes SSE bytes and delivers data chunks during the call, including
+ * before a physical line ends. Treat an event as complete after a successful
+ * `end_event`. On failure discard partial output and resume only at a known
+ * event boundary.
+ */
 lonejson_status lonejson_sse_push(lonejson_sse *sse, const void *bytes,
                                   size_t len,
                                   const lonejson_sse_handler *handler,
                                   void *user, lonejson_error *error);
-/** Finishes an SSE stream, dispatching a trailing unterminated event when one
- * is in progress.
+/* Signals EOF and dispatches a trailing event when one is in progress.
+ * Release the receiver with `lonejson_sse_close`.
  */
 lonejson_status lonejson_sse_finish(lonejson_sse *sse,
                                     const lonejson_sse_handler *handler,
                                     void *user, lonejson_error *error);
-/** Pushes SSE bytes, decodes selected event data as JSON, and calls `event_cb`
- * after each decoded JSON event.
+/* Streams selected SSE payload into the mapped destination as bytes arrive.
+ * `event_cb` runs only after the parser accepts the event's full JSON value.
+ * Keep the same runtime, map and destination through the event. If closing
+ * mid-event, keep the map and destination valid through close.
  */
 lonejson_status lonejson_sse_push_json(lonejson *runtime, lonejson_sse *sse,
                                        const lonejson_map *map, void *dst,
@@ -6033,31 +6039,35 @@ lonejson_status lonejson_sse_push_json(lonejson *runtime, lonejson_sse *sse,
                                        const lonejson_sse_json_options *options,
                                        lonejson_sse_json_event_fn event_cb,
                                        void *user, lonejson_error *error);
-/** Finishes an SSE JSON stream. */
+/* Signals EOF and decodes and dispatches any trailing selected JSON event. */
 lonejson_status lonejson_sse_finish_json(
     lonejson *runtime, lonejson_sse *sse, const lonejson_map *map, void *dst,
     const lonejson_sse_json_options *options,
     lonejson_sse_json_event_fn event_cb, void *user, lonejson_error *error);
-/** Pushes SSE bytes, decodes selected event data as one arbitrary JSON value,
- * and calls `event_cb` after each decoded JSON event. The caller must
- * configure `value` for parse sink, parse visitor, or explicit capture before
- * starting the stream. Runtime parse defaults come from `lj`; per-event
- * runtime payload is cleared automatically while the configured parse mode
- * remains attached to `value`.
+/* Streams one JSON value per selected SSE event to `value`. Configure a
+ * parse sink, visitor, or explicit capture before pushing. Key and string
+ * visitor chunks contain complete UTF-8 code points. A visitor rejection
+ * fails the event, including at a token boundary or EOF.
+ * `event_cb` runs only after the parser accepts the full value. Keep the
+ * same runtime and value through the event, and keep an active value valid
+ * through close.
  */
 lonejson_status lonejson_sse_push_json_value(
     lonejson *runtime, lonejson_sse *sse, lonejson_json_value *value,
     const void *bytes, size_t len, const lonejson_sse_json_options *options,
     lonejson_sse_json_value_event_fn event_cb, void *user,
     lonejson_error *error);
-/** Finishes an SSE JSON-value stream. */
+/* Signals EOF and finalizes any trailing selected JSON value. An incomplete
+ * or rejected value fails without dispatching a decoded event. */
 lonejson_status
 lonejson_sse_finish_json_value(lonejson *runtime, lonejson_sse *sse,
                                lonejson_json_value *value,
                                const lonejson_sse_json_options *options,
                                lonejson_sse_json_value_event_fn event_cb,
                                void *user, lonejson_error *error);
-/** Releases an SSE parser. */
+/* Releases an SSE parser. Any active JSON destination must remain valid
+ * through this call if the stream is closed before the event completes.
+ */
 void lonejson_sse_close(lonejson_sse *sse);
 
 /** Returns the default multipart parser options. */
@@ -9345,7 +9355,7 @@ typedef lonejson_value_rewrite_options lj_value_rewrite_options;
 typedef lonejson lj;
 /** Runtime configuration applied by `lj_new()`. */
 typedef lonejson_config lj_config;
-/** Opaque incremental Server-Sent Events parser state. */
+/* Library-owned receiver for incremental Server-Sent Events. */
 typedef lonejson_sse lj_sse;
 /** Opaque incremental MIME multipart parser state. */
 typedef lonejson_multipart lj_multipart;
@@ -9377,37 +9387,35 @@ typedef lonejson_base64_variant lj_base64_variant;
  * them.
  */
 typedef lonejson_header lj_header;
-/** Limits and allocator selection for incremental SSE parsing. Zero limit
- * fields use the library defaults. `lonejson_sse_push` streams `data:` field
- * bytes to the caller as lines arrive; `lonejson_sse_push_json` streams
- * selected `data:` fields into the JSON parser as lines arrive.
+/* Limits and allocator for incremental SSE parsing. Zero uses each default
+ * limit. Payload streams during push, including before a line ends.
  */
 typedef lonejson_sse_options lj_sse_options;
-/** Metadata for one Server-Sent Event. Field pointers are valid only during
+/* Metadata for one Server-Sent Event. Field pointers are valid only during
  * the callback currently receiving them. `data_len` is the number of streamed
  * data bytes for the event, including SSE-inserted newlines between multiple
  * `data:` fields.
  */
 typedef lonejson_sse_event lj_sse_event;
-/** Streaming callbacks for `lonejson_sse_push`. `begin_event` is called before
+/* Streaming callbacks for `lonejson_sse_push`. `begin_event` is called before
  * the first data chunk, or at dispatch for metadata-only events; its metadata
  * reflects fields parsed so far. `end_event` receives the final metadata for
  * the dispatched event.
  */
 typedef lonejson_sse_handler lj_sse_handler;
-/** Controls JSON decoding for SSE events. When `event_names` is non-NULL and
+/* Controls JSON decoding for SSE events. When `event_names` is non-NULL and
  * `event_name_count` is non-zero, only matching event names are decoded.
  * Events without an explicit SSE `event:` field match the empty string. For
  * filtered streaming, the `event:` field must arrive before the first `data:`
  * field in that event.
  */
 typedef lonejson_sse_json_options lj_sse_json_options;
-/** Called after a selected SSE event's streamed JSON data has been decoded.
+/* Called after a selected SSE event's streamed JSON data has been decoded.
  * `event->data_len` is the number of JSON data bytes streamed to the parser,
  * including SSE-inserted newlines between multiple `data:` fields.
  */
 typedef lonejson_sse_json_event_fn lj_sse_json_event_fn;
-/** Called after a selected SSE event's streamed JSON data has been decoded
+/* Called after a selected SSE event's streamed JSON data has been decoded
  * into one configured `lj_json_value` handle.
  */
 typedef lonejson_sse_json_value_event_fn lj_sse_json_value_event_fn;
@@ -10075,31 +10083,32 @@ LONEJSON_SHORT_ALIAS_INLINE lj_status lj_value_rewrite_selector_path(
   return lonejson_value_rewrite_selector_path(runtime, input_path, output_path,
                                               options, error);
 }
-/** Returns the default SSE parser options. */
+/* Returns the default SSE parser options. */
 LONEJSON_SHORT_ALIAS_INLINE lj_sse_options lj_default_sse_options(void) {
   return lonejson_default_sse_options();
 }
-/** Opens an incremental Server-Sent Events parser. */
+/* Opens an incremental Server-Sent Events parser. */
 LONEJSON_SHORT_ALIAS_INLINE lj_sse *lj_sse_open(const lj_sse_options *options,
                                                 lj_error *error) {
   return lonejson_sse_open(options, error);
 }
-/** Pushes arbitrary SSE bytes and streams zero or more event payload chunks. */
+/* Streams SSE payload during push, including before a line ends. A
+ * successful `end_event` marks a complete event. See `lonejson_sse_push`. */
 LONEJSON_SHORT_ALIAS_INLINE lj_status lj_sse_push(lj_sse *sse,
                                                   const void *bytes, size_t len,
                                                   const lj_sse_handler *handler,
                                                   void *user, lj_error *error) {
   return lonejson_sse_push(sse, bytes, len, handler, user, error);
 }
-/** Finishes an SSE stream, dispatching a trailing unterminated event when one
+/* Finishes an SSE stream, dispatching a trailing unterminated event when one
  * is in progress.
  */
 LONEJSON_SHORT_ALIAS_INLINE lj_status lj_sse_finish(
     lj_sse *sse, const lj_sse_handler *handler, void *user, lj_error *error) {
   return lonejson_sse_finish(sse, handler, user, error);
 }
-/** Pushes SSE bytes, decodes selected event data as JSON, and calls `event_cb`
- * after each decoded JSON event.
+/* Streams selected SSE payload into the mapped destination. See
+ * `lonejson_sse_push_json` for destination lifetime and dispatch.
  */
 LONEJSON_SHORT_ALIAS_INLINE lj_status lj_sse_push_json(
     lj *runtime, lj_sse *sse, const lj_map *map, void *dst, const void *bytes,
@@ -10108,7 +10117,7 @@ LONEJSON_SHORT_ALIAS_INLINE lj_status lj_sse_push_json(
   return lonejson_sse_push_json(runtime, sse, map, dst, bytes, len, options,
                                 event_cb, user, error);
 }
-/** Finishes an SSE JSON stream. */
+/* Finishes an SSE JSON stream. */
 LONEJSON_SHORT_ALIAS_INLINE lj_status
 lj_sse_finish_json(lj *runtime, lj_sse *sse, const lj_map *map, void *dst,
                    const lj_sse_json_options *options,
@@ -10116,10 +10125,9 @@ lj_sse_finish_json(lj *runtime, lj_sse *sse, const lj_map *map, void *dst,
   return lonejson_sse_finish_json(runtime, sse, map, dst, options, event_cb,
                                   user, error);
 }
-/** Pushes SSE bytes, decodes selected event data as one arbitrary JSON value,
- * and calls `event_cb` after each decoded JSON event. Prepare `value` with
- * `lj_json_value_set_parse_sink()`, `lj_json_value_set_parse_visitor()`, or
- * `lj_json_value_enable_parse_capture()` before starting the stream.
+/* Streams selected SSE payload into a configured JSON value handle.
+ * Key and string visitor chunks contain complete UTF-8 code points. See
+ * `lonejson_sse_push_json_value` for setup, lifetime, and dispatch.
  */
 LONEJSON_SHORT_ALIAS_INLINE lj_status lj_sse_push_json_value(
     lj *runtime, lj_sse *sse, lj_json_value *value, const void *bytes,
@@ -10128,7 +10136,7 @@ LONEJSON_SHORT_ALIAS_INLINE lj_status lj_sse_push_json_value(
   return lonejson_sse_push_json_value(runtime, sse, value, bytes, len, options,
                                       event_cb, user, error);
 }
-/** Finishes an SSE JSON-value stream. */
+/* Finishes an SSE JSON-value stream. */
 LONEJSON_SHORT_ALIAS_INLINE lj_status lj_sse_finish_json_value(
     lj *runtime, lj_sse *sse, lj_json_value *value,
     const lj_sse_json_options *options, lj_sse_json_value_event_fn event_cb,
@@ -10136,7 +10144,8 @@ LONEJSON_SHORT_ALIAS_INLINE lj_status lj_sse_finish_json_value(
   return lonejson_sse_finish_json_value(runtime, sse, value, options, event_cb,
                                         user, error);
 }
-/** Releases an SSE parser. */
+/* Releases the receiver. Keep any active JSON destination valid through
+ * this call. */
 LONEJSON_SHORT_ALIAS_INLINE void lj_sse_close(lj_sse *sse) {
   lonejson_sse_close(sse);
 }

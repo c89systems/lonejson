@@ -39,7 +39,26 @@ if [ "$configure_line" -ge "$build_line" ]; then
   printf 'lua-rock builds debug liblonejson before configuring debug\n' >&2
   exit 1
 fi
-printf '%s\n' "$dry_run" | grep -F -- '-std=gnu89' >/dev/null
+
+# The Linux rock uses Bootlin GCC. Apple Clang treats its ELF flag as unused
+# under the rock build's -Werror. Start fresh for these default probes because
+# a parent Make can also forward command-line overrides through MAKEFLAGS.
+check_default_flags() (
+  unset LUA_ROCK_EXTRA_CFLAGS MAKEFLAGS GNUMAKEFLAGS
+  linux_plan=$(make_lua_rock -B -n lua-rock LONEJSON_HOST_OS=Linux)
+  darwin_plan=$(make_lua_rock -B -n lua-rock LONEJSON_HOST_OS=Darwin)
+  grep -F -- '-std=gnu89' <<<"$linux_plan" >/dev/null
+  grep -F -- '-std=gnu89' <<<"$darwin_plan" >/dev/null
+  grep -F -- '-fno-semantic-interposition' <<<"$linux_plan" >/dev/null
+  if grep -F -- '-fno-semantic-interposition' <<<"$darwin_plan"; then
+    printf 'Darwin lua-rock passes the Linux semantic interposition flag\n' >&2
+    exit 1
+  fi
+)
+(
+  export LUA_ROCK_EXTRA_CFLAGS=-O0
+  check_default_flags
+)
 
 mkdir -p "$lua_rock_tree"
 touch "$lua_rockspec" "$lua_stamp"
@@ -103,6 +122,11 @@ set -euo pipefail
 [[ $1 == make ]]
 actual=$(cat "$LONEJSON_LIBDIR/liblonejson.dylib")
 [[ $actual == "$EXPECTED_LUA_PROFILE" ]]
+if [[ -n ${EXPECTED_LUA_CFLAGS:-} && ${CFLAGS:-} != "$EXPECTED_LUA_CFLAGS" ]]; then
+  printf 'LuaRocks received CFLAGS=%s, expected %s\n' "${CFLAGS:-}" \
+    "$EXPECTED_LUA_CFLAGS" >&2
+  exit 1
+fi
 printf 'rock %s\n' "$actual" >>"$LUA_PREP_EVENTS"
 SH
 chmod +x "$fixture/scripts/"*.sh "$tmp_dir/bin/"*
@@ -128,6 +152,17 @@ done
 printf 'host-updated\n' >"$fixture/build/host/profile"
 EXPECTED_LUA_PROFILE=host-updated prepare "$fixture/build/host" >"$tmp_dir/prepare.log" 2>&1
 [[ $(cat "$fixture/build/lua-sdk/lib/liblonejson.dylib") == host-updated ]]
+
+# A caller can replace the default flags. Check what the recipe actually
+# passes to LuaRocks, with the caller's choice supplying the entire flag list.
+(
+  unset CFLAGS MAKEFLAGS GNUMAKEFLAGS
+  LUA_ROCK_EXTRA_CFLAGS=-O0 EXPECTED_LUA_CFLAGS=-O0 EXPECTED_LUA_PROFILE=debug \
+    prepare "$fixture/build/debug"
+) >"$tmp_dir/override.log" 2>&1 || {
+  cat "$tmp_dir/override.log" >&2; exit 1;
+}
+
 : >"$LUA_PREP_EVENTS"
 if FAIL_LUA_BUILD=1 EXPECTED_LUA_PROFILE=debug prepare "$fixture/build/debug" >"$tmp_dir/failed.log" 2>&1; then
   printf 'Lua preparation ignored a failed selected build\n' >&2; exit 1

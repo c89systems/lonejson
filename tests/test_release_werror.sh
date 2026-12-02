@@ -64,10 +64,14 @@ if [[ $(uname -s) == Linux ]]; then
 fi
 
 case "$(uname -s)" in
-  Darwin) linker_warning_flag=-Wl,-fatal_warnings ;;
-  *) linker_warning_flag=-Wl,--fatal-warnings ;;
+  Darwin) linker_warning_flag=-fatal_warnings ;;
+  *) linker_warning_flag=--fatal-warnings ;;
 esac
-grep -F -- "$linker_warning_flag" "$build_dir/build.ninja" >/dev/null
+# CMake uses the compiler's linker wrapper, such as -Xlinker or -Wl,.
+if ! grep -Eq "^[[:space:]]*LINK_FLAGS =.*[[:space:],]${linker_warning_flag}([[:space:],]|$)" "$build_dir/build.ninja"; then
+  printf '%s link commands are missing %s\n' "$build_type" "$linker_warning_flag" >&2
+  exit 1
+fi
 if [[ "$build_type" == Release ]]; then
   bash "$repo_root/tests/test_release_werror.sh" "$repo_root" "$cmake_bin" "$generator" Debug
 fi

@@ -54,7 +54,8 @@ and `close`. SSE additionally exposes `push_json`, `finish_json`,
 runtime second, for example `sse->finish_json(sse, lj, map, dst, options,
 callback, user, &error)`. Create handles with `lonejson_sse_open()` or
 `lonejson_multipart_open()` and close them through their method or free function.
-Parser state stays private and delivery remains incremental.
+Parser state stays private and delivery remains incremental. See
+[SSE streaming and callbacks](streaming.md#parse-server-sent-events-and-multipart-streams).
 
 Serializer-owned output APIs such as `lonejson_serialize_alloc()` and
 `lonejson_serialize_owned()` are materializing APIs and are capped by the

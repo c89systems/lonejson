@@ -29,6 +29,11 @@ include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/LonejsonCompiler.cmake")
 include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/CpktDependencyCache.cmake")
 include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/LonejsonDevelopmentRuntime.cmake")
 project(lonejson VERSION ${LONEJSON_RESOLVED_VERSION} LANGUAGES C)
+# Apple's linker rescans archives. Emit each static library once when it
+# appears in both a direct dependency and a transitive link interface.
+if(CMAKE_SYSTEM_NAME STREQUAL "Darwin" AND POLICY CMP0156)
+  cmake_policy(SET CMP0156 NEW)
+endif()
 set(LONEJSON_VERSION "${PROJECT_VERSION}")
 # Environment supplies a default for direct CMake callers. Make supplies -D
 # on every configure so its current selection replaces any cached inventory.

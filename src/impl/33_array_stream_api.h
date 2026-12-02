@@ -17,29 +17,6 @@ static int lonejson__ascii_ieq(const char *a, size_t a_len, const char *b) {
   return i == a_len && b[i] == '\0';
 }
 
-static int lonejson__parse_sse_retry(const char *value, size_t value_len,
-                                     unsigned long *out) {
-  unsigned long acc;
-  unsigned long digit;
-  size_t i;
-
-  if (value_len == 0u) {
-    return 0;
-  }
-  acc = 0u;
-  for (i = 0u; i < value_len; ++i) {
-    if (value[i] < '0' || value[i] > '9') {
-      return 0;
-    }
-    digit = (unsigned long)(value[i] - '0');
-    if (acc > (ULONG_MAX - digit) / 10u) {
-      return 0;
-    }
-    acc = (acc * 10u) + digit;
-  }
-  *out = acc;
-  return 1;
-}
 #endif
 
 static lonejson_status lonejson__byte_reserve(lonejson__byte_buffer *buffer,
@@ -57,15 +34,12 @@ static lonejson_status lonejson__byte_reserve(lonejson__byte_buffer *buffer,
     return LONEJSON_STATUS_OK;
   }
   next_cap = buffer->cap == 0u ? 64u : buffer->cap;
-  while (next_cap < needed) {
-    if (next_cap > (SIZE_MAX / 2u)) {
-      next_cap = needed;
-      break;
-    }
-    next_cap *= 2u;
-  }
   if (next_cap > limit) {
-    next_cap = needed;
+    next_cap = limit;
+  }
+  /* Take the final growth step directly to the cap. */
+  while (next_cap < needed) {
+    next_cap = next_cap > limit / 2u ? limit : next_cap * 2u;
   }
   next = (char *)lonejson__buffer_realloc(alloc, buffer->data, buffer->cap,
                                           next_cap);

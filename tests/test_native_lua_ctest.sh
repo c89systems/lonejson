@@ -86,7 +86,7 @@ file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/benchmark-toolchain.json"
   "{\"compiler\":\"native fixture\",\"toolchain\":\"native fixture\"}\n")
 set(CMAKE_HOST_SYSTEM_NAME "${TEST_NATIVE_HOST}")
 set(LONEJSON_CAN_RUN_LUA_NATIVE_TESTS ON)
-add_test(NAME core COMMAND "${CMAKE_COMMAND}" -E true)
+add_test(NAME core COMMAND bash -c [[printf 'core\n' >>"$NATIVE_TEST_EVENTS"]])
 foreach(case baseline_history measurement)
   add_test(NAME lonejson_bench_${case}_tests COMMAND bash
     "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_bench_${case}.sh"
@@ -166,10 +166,8 @@ for sanitizer in ASAN TSAN; do
   run_tests -LE host-policy >"$work/sanitizer.log" 2>&1 || {
     cat "$work/sanitizer.log" >&2; exit 1;
   }
-  grep -F '100% tests passed, 0 tests failed out of 1' "$work/sanitizer.log" >/dev/null || {
-    cat "$work/sanitizer.log" >&2; exit 1;
-  }
-  [[ ! -s "$NATIVE_TEST_EVENTS" ]]
+  printf 'core\n' >"$work/expected"
+  cmp "$work/expected" "$NATIVE_TEST_EVENTS"
   ctest --test-dir "$fixture/build/native" -N >"$work/sanitizer-tests"
   ! grep -F lonejson_lua_ "$work/sanitizer-tests"
 done

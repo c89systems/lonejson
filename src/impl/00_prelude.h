@@ -85,7 +85,8 @@ typedef enum lonejson_string_capture_mode {
   LONEJSON_STRING_CAPTURE_DIRECT = 1,
   LONEJSON_STRING_CAPTURE_STREAM = 2,
   LONEJSON_STRING_CAPTURE_JSON_VISITOR = 3,
-  LONEJSON_STRING_CAPTURE_DISCARD = 4
+  LONEJSON_STRING_CAPTURE_DISCARD = 4,
+  LONEJSON_STRING_CAPTURE_MAPPED_KEY = 5
 } lonejson_string_capture_mode;
 
 typedef struct lonejson_parser lonejson_parser;
@@ -472,6 +473,8 @@ struct lonejson_parser {
   const lonejson_runtime *runtime;
   lonejson__parse_options options;
   lonejson_allocator allocator;
+  const lonejson_field *key_candidate;
+  size_t key_prefix_len;
 };
 
 struct lonejson_runtime {
@@ -769,11 +772,20 @@ lonejson__array_stream_state_const(const lonejson_array_stream *stream) {
              : NULL;
 }
 
+typedef enum lonejson__sse_field {
+  LONEJSON__SSE_FIELD_NAME,
+  LONEJSON__SSE_FIELD_IGNORE,
+  LONEJSON__SSE_FIELD_DATA,
+  LONEJSON__SSE_FIELD_EVENT,
+  LONEJSON__SSE_FIELD_ID,
+  LONEJSON__SSE_FIELD_RETRY
+} lonejson__sse_field;
+
 typedef struct lonejson__sse_state {
   lonejson_sse public;
   lonejson_sse_options options;
   lonejson_allocator allocator;
-  lonejson__byte_buffer line;
+  lonejson__byte_buffer field_value;
   lonejson__byte_buffer event;
   lonejson__byte_buffer id;
   lonejson_parser json_parser;
@@ -788,17 +800,23 @@ typedef struct lonejson__sse_state {
   lonejson_runtime json_runtime_storage;
   lonejson__parse_options json_parse_options_storage;
   size_t event_data_len;
-  size_t json_data_len;
+  size_t line_len;
+  char field_name[5];
+  lonejson__sse_field field;
+  unsigned long field_retry;
   unsigned long retry_ms;
+  int field_has_digits;
+  int field_over_limit;
+  int field_skip_space;
+  int field_data_started;
   int has_retry;
   int saw_cr;
   int closed;
   int event_pending;
   int event_started;
   int data_seen;
+  int json_event;
   int json_parser_active;
-  int json_data_seen;
-  int json_selection_locked;
   int json_selected;
   const lonejson_map *json_retained_map;
   void *json_retained_dst;

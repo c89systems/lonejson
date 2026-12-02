@@ -101,6 +101,10 @@ remove_path() {
             ;;
     esac
     if [ -e "$target_path" ] || [ -L "$target_path" ]; then
+        # Generated tool caches can contain read-only directories.
+        if [ "$target_path" = "$root_dir/build" ] && [ ! -L "$target_path" ] && [ -d "$target_path" ]; then
+            find -P "$target_path" -type d ! -perm -u+w -exec chmod u+w {} +
+        fi
         rm -rf -- "$target_path"
     fi
 }

@@ -74,27 +74,38 @@ touch \
   "$bundle_root/lib/cmake/libssh2/libssh2-config.cmake" \
   "$bundle_root/lib/pkgconfig/libcurl.pc" \
   "$bundle_root/lib/pkgconfig/libcrypto.pc"
+chmod 664 "$bundle_root/include/curl/curlver.h"
 
 mkdir -p "$assets_dir"
 tar -czf "$archive_path" -C "$assets_dir" "$bundle_dir_name"
 archive_sha256=$(sha256sum "$archive_path" | awk '{print $1}')
 
 success_log="$tmp_dir/success.log"
-cmake \
-  -D LONEJSON_SOURCE_DIR="$success_root" \
-  -D LONEJSON_CPKT_TARGET_ID=x86_64-linux-gnu \
-  -D LONEJSON_CPKT_BASE_URL="file://$assets_dir" \
-  -D CPKT_DEPENDENCY_CACHE="$dependency_cache" \
-  -D LONEJSON_CPKT_EXPECTED_SHA256_OVERRIDE="$archive_sha256" \
-  -D LONEJSON_CPKT_DOWNLOAD_RETRIES=3 \
-  -D LONEJSON_CPKT_RETRY_DELAY_SECONDS=0 \
-  -D LONEJSON_CPKT_TEST_FAIL_DOWNLOAD_ATTEMPTS=2 \
-  -P "$repo_root/cmake/fetch_cpkt.cmake" \
-  >"$success_log" 2>&1
+(
+  umask 022
+  cmake \
+    -D LONEJSON_SOURCE_DIR="$success_root" \
+    -D LONEJSON_CPKT_TARGET_ID=x86_64-linux-gnu \
+    -D LONEJSON_CPKT_BASE_URL="file://$assets_dir" \
+    -D CPKT_DEPENDENCY_CACHE="$dependency_cache" \
+    -D LONEJSON_CPKT_EXPECTED_SHA256_OVERRIDE="$archive_sha256" \
+    -D LONEJSON_CPKT_DOWNLOAD_RETRIES=3 \
+    -D LONEJSON_CPKT_RETRY_DELAY_SECONDS=0 \
+    -D LONEJSON_CPKT_TEST_FAIL_DOWNLOAD_ATTEMPTS=2 \
+    -P "$repo_root/cmake/fetch_cpkt.cmake"
+) >"$success_log" 2>&1
 
 grep -q 'download attempt 1/3 failed' "$success_log"
 grep -q 'download attempt 2/3 failed' "$success_log"
-test -f "$success_root/.cache/cpkt/x86_64-linux-gnu/root/include/curl/curlver.h"
+extracted_header="$success_root/.cache/cpkt/x86_64-linux-gnu/root/include/curl/curlver.h"
+case $(uname -s) in
+  Darwin) header_mode=$(stat -f %Lp "$extracted_header") ;;
+  *) header_mode=$(stat -c %a "$extracted_header") ;;
+esac
+if [[ "$header_mode" != 664 ]]; then
+  printf 'cpkt header mode changed during extraction: expected 664, got %s\n' "$header_mode" >&2
+  exit 1
+fi
 test -f "$success_root/.cache/cpkt/x86_64-linux-gnu/root/lib/cmake/CURL/CURLConfig.cmake"
 test -f "$success_root/.cache/cpkt/x86_64-linux-gnu/root/lib/pkgconfig/libcurl.pc"
 test -f "$success_root/.cache/cpkt/x86_64-linux-gnu/root/.lonejson-cpkt-identity"

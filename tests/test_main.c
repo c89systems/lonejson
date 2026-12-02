@@ -210,6 +210,16 @@ int main(void) {
   test_sse_callback_failure_status();
   test_sse_limits_and_allocation_contract();
   test_sse_limits_and_invalid_usage();
+  test_sse_large_line_streams_fragments();
+  test_sse_split_fields_and_empty_data();
+  test_sse_fragmented_metadata_growth();
+  test_sse_raw_errors_after_fragments();
+  test_sse_json_errors_after_fragments();
+  test_sse_json_visitor_rejects_fragment();
+  test_sse_number_rejection_at_push_boundaries();
+  test_sse_json_visitor_utf8_chunks();
+  test_sse_json_visitor_batches_utf8();
+  test_sse_mapped_long_keys_across_pushes();
   test_multipart_incremental_parts_and_raw_payloads();
   test_multipart_no_length_preserves_body_bytes();
   test_multipart_no_length_streams_long_lines_with_lookahead();

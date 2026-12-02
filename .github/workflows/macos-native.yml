@@ -35,6 +35,11 @@ jobs:
           printf '%s\n' "$(brew --prefix bash)/bin" >> "$GITHUB_PATH"
           printf '%s\n' "$(brew --prefix make)/libexec/gnubin" >> "$GITHUB_PATH"
           printf '%s\n' "$(brew --prefix coreutils)/libexec/gnubin" >> "$GITHUB_PATH"
+          # Keep native stat ahead of coreutils for cpkt's SDK validator.
+          host_tools="$RUNNER_TEMP/lonejson-host-tools"
+          mkdir -p "$host_tools"
+          ln -s /usr/bin/stat "$host_tools/stat"
+          printf '%s\n' "$host_tools" >> "$GITHUB_PATH"
           printf 'SDKROOT=%s\n' "$(xcrun --sdk macosx --show-sdk-path)" >> "$GITHUB_ENV"
 
       - name: Identify source and Apple toolchain

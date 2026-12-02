@@ -69,7 +69,7 @@ cp "$repo_root/CMakePresets.json" "$HARDENING_TEST_REPO/CMakePresets.json"
 for preset in asan tsan; do
   mkdir -p "$HARDENING_TEST_REPO/build/$preset"
   cat >"$HARDENING_TEST_REPO/build/$preset/CTestTestfile.cmake" <<TESTS
-add_test(runtime "$TSAN_REAL_CMAKE" -E true)
+add_test(runtime bash -c [[printf 'runtime\n' >>"\$TSAN_GATE_EVENTS"]])
 set_tests_properties(runtime PROPERTIES LABELS local TIMEOUT 5)
 add_test(policy "$TSAN_REAL_CMAKE" -E false)
 set_tests_properties(policy PROPERTIES LABELS host-policy TIMEOUT 5)
@@ -107,5 +107,5 @@ for preset in asan tsan; do
     cat "$work/selected" >&2; exit 1
   fi
   [[ $(grep -c '^ctest ' "$TSAN_GATE_EVENTS") == 1 ]]
-  grep -F '100% tests passed, 0 tests failed out of 1' "$work/selected" >/dev/null
+  [[ $(grep -c '^runtime$' "$TSAN_GATE_EVENTS") == 1 ]]
 done

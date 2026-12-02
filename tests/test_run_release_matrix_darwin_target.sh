@@ -214,7 +214,7 @@ for target in x86_64-linux-gnu x86_64-linux-musl aarch64-linux-gnu aarch64-linux
   touch "$fixture/.cache/cpkt/$target/root/lib/cmake/CURL/CURLConfig.cmake"
   mkdir -p "$fixture/build/$target-release"
   cat >"$fixture/build/$target-release/CTestTestfile.cmake" <<TESTS
-add_test(runtime "$real_cmake" -E true)
+add_test(runtime bash -c [[printf 'runtime %s\n' '$target' >>"\$TEST_MATRIX_EVENTS"]])
 set_tests_properties(runtime PROPERTIES LABELS local TIMEOUT 5)
 add_test(policy "$real_cmake" -E false)
 set_tests_properties(policy PROPERTIES LABELS host-policy TIMEOUT 5)
@@ -229,7 +229,7 @@ if ! PATH="$tmp_dir/recording-bin:$PATH" "$fixture/scripts/run_release_matrix.sh
 fi
 [[ $(cat "$fixture/dist/retained.tar.gz") == retained ]]
 [[ $(grep -c '^ctest ' "$TEST_MATRIX_EVENTS") == 6 ]]
-[[ $(grep -c '100% tests passed, 0 tests failed out of 1' "$tmp_dir/matrix-output") == 6 ]]
+[[ $(grep -c '^runtime ' "$TEST_MATRIX_EVENTS") == 6 ]]
 [[ $(grep -c '^cmake --build --preset package-archive-' "$TEST_MATRIX_EVENTS") == 6 ]]
 ! grep -E 'clean|package-source|^cmake --build --preset package-checksums$|^make package-verify$' "$TEST_MATRIX_EVENTS"
 grep -Fx 'cmake --build --preset host --target package-binary-checksums' "$TEST_MATRIX_EVENTS"
@@ -244,7 +244,7 @@ if ! PATH="$tmp_dir/recording-bin:$PATH" "$fixture/scripts/cross_test.sh" \
   cat "$tmp_dir/cross-output" >&2; exit 1
 fi
 [[ $(grep -c '^ctest ' "$TEST_MATRIX_EVENTS") == 6 ]]
-[[ $(grep -c '100% tests passed, 0 tests failed out of 1' "$tmp_dir/cross-output") == 6 ]]
+[[ $(grep -c '^runtime ' "$TEST_MATRIX_EVENTS") == 6 ]]
 
 # Excluding every registered case must fail, rather than claim target coverage.
 sed '/^add_test(runtime /d; /^set_tests_properties(runtime /d' \
@@ -261,7 +261,7 @@ cp "$fixture/build/x86_64-linux-musl-release/CTestTestfile.cmake" \
   "$fixture/build/x86_64-linux-gnu-release/CTestTestfile.cmake"
 
 # A real failing runtime test stops before packaging that target or later ones.
-sed 's/-E true)/-E false)/' \
+sed "s|^add_test(runtime .*|add_test(runtime \"$real_cmake\" -E false)|" \
   "$fixture/build/x86_64-linux-musl-release/CTestTestfile.cmake" \
   >"$fixture/build/aarch64-linux-gnu-release/CTestTestfile.cmake"
 : >"$TEST_MATRIX_EVENTS"

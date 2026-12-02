@@ -152,7 +152,7 @@ if(DEFINED LONEJSON_CPKT_EXPECTED_SHA256_OVERRIDE)
   set(_expected_sha256 "${LONEJSON_CPKT_EXPECTED_SHA256_OVERRIDE}")
 endif()
 set(_dependency_identity
-  "cache-layout=2\ncomponent=cpkt\nversion=${LONEJSON_CPKT_VERSION}\ntarget=${_target_id}\nurl=${_url}\nsha256=${_expected_sha256}\n")
+  "cache-layout=3\ncomponent=cpkt\nversion=${LONEJSON_CPKT_VERSION}\ntarget=${_target_id}\nurl=${_url}\nsha256=${_expected_sha256}\n")
 
 function(lonejson_validate_cpkt_bundle extract_root filename target_id curl_version_out openssl_version_out)
   set(_manifest "${extract_root}/share/cpkt/packages/core.json")
@@ -243,7 +243,12 @@ file(MAKE_DIRECTORY "${_extract_root}")
 file(MAKE_DIRECTORY "${_staging_root}")
 
 message(STATUS "Extracting ${_archive_path} to ${_extract_root}")
-file(ARCHIVE_EXTRACT INPUT "${_archive_path}" DESTINATION "${_staging_root}")
+# The SDK manifest records exact payload modes. Preserve the verified
+# archive's modes independently of the caller's umask.
+execute_process(
+  COMMAND tar --no-same-owner -xpf "${_archive_path}"
+  WORKING_DIRECTORY "${_staging_root}"
+  COMMAND_ERROR_IS_FATAL ANY)
 
 if(EXISTS "${_staging_root}/${_bundle_dir_name}/include" AND
    EXISTS "${_staging_root}/${_bundle_dir_name}/lib")

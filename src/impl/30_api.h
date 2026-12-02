@@ -1525,10 +1525,12 @@ static lonejson_status lonejson_parser_finish(lonejson_parser *parser) {
     return parser->error.code;
   }
   if (parser->lex_mode == LONEJSON_LEX_NUMBER) {
+    lonejson_status status;
+
     parser->lex_mode = LONEJSON_LEX_NONE;
-    if (lonejson__deliver_token(parser, LONEJSON_LEX_NUMBER) !=
-        LONEJSON_STATUS_OK) {
-      return parser->error.code;
+    status = lonejson__deliver_token(parser, LONEJSON_LEX_NUMBER);
+    if (status != LONEJSON_STATUS_OK) {
+      return lonejson__parser_fail(parser, status);
     }
   }
   if (parser->lex_mode != LONEJSON_LEX_NONE) {

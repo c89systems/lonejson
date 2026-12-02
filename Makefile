@@ -74,7 +74,8 @@ FUZZ_TIME ?= 30
 FUZZ_LONG_TIME ?= 300
 LUA_ROCK_TREE := build/luarocks
 LUA_ROCKSPEC := $(LUA_ROCK_TREE)/lonejson-$(RELEASE_VERSION)-1.rockspec
-LUA_ROCK_EXTRA_CFLAGS ?= -std=gnu89 -O3 -DNDEBUG -D_FILE_OFFSET_BITS=64 -fno-semantic-interposition
+LUA_ROCK_EXTRA_CFLAGS ?= -std=gnu89 -O3 -DNDEBUG -D_FILE_OFFSET_BITS=64 \
+	$(if $(filter Linux,$(LONEJSON_HOST_OS)),-fno-semantic-interposition)
 LONEJSON_LUA_LIBDIR ?= $(CURDIR)/build/lua-sdk/lib
 LONEJSON_LUA_BENCH_LIBDIR ?= $(CURDIR)/build/$(HOST_PRESET)
 LUA_ROCK_BUILD_BYPRODUCTS := \

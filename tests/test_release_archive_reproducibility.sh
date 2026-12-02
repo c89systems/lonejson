@@ -83,14 +83,22 @@ for mask in 022 077; do
     done)
 done
 for format in tar.gz zip; do
-  cmp "$work/tree-022.$format" "$work/tree-077.$format" || fail "$format tree metadata is not reproducible"
+  if ! cmp "$work/tree-022.$format" "$work/tree-077.$format"; then
+    cmake -E tar tvf "$work/tree-022.$format" >&2
+    cmake -E tar tvf "$work/tree-077.$format" >&2
+    fail "$format tree metadata is not reproducible"
+  fi
   mkdir "$work/unpack-$format"
   cmake -E chdir "$work/unpack-$format" cmake -E tar xf "$work/tree-077.$format"
-  [[ -L "$work/unpack-$format/fixture-tree/alias" && -d "$work/unpack-$format/fixture-tree/empty" && \
-     -x "$work/unpack-$format/fixture-tree/run.sh" ]] || fail "$format lost a public payload property"
+  [[ -L "$work/unpack-$format/fixture-tree/alias" && $(readlink "$work/unpack-$format/fixture-tree/alias") == run.sh && \
+     -d "$work/unpack-$format/fixture-tree/empty" && -x "$work/unpack-$format/fixture-tree/run.sh" ]] ||
+    fail "$format lost a public payload property"
 done
 tar --numeric-owner -tvzf "$work/tree-077.tar.gz" >"$work/metadata"
-if grep -vE '^[^ ]+ +0/0 ' "$work/metadata"; then fail 'archive recorded workstation ownership'; fi
+# GNU tar prints uid/gid together. BSD tar prints link count, uid and gid.
+if grep -vE '^[^[:space:]]+[[:space:]]+(0/0|[0-9]+[[:space:]]+0[[:space:]]+0)[[:space:]]' "$work/metadata"; then
+  fail 'archive recorded workstation ownership'
+fi
 if "$repo_root/scripts/archive_release_tree.sh" "$repo_root/src" "$work/unsafe.tar.gz" >"$work/unsafe" 2>&1; then
   fail 'archiver accepted a source directory as mutable staging'
 fi

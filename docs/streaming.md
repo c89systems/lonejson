@@ -287,25 +287,56 @@ program.
 
 ## Parse Server-Sent Events and multipart streams
 
-`lonejson_sse_*` incrementally parses Server-Sent Events. `lonejson_sse_push`
-streams `data:` payload chunks through callbacks as bytes arrive, while
-`lonejson_sse_push_json` parses selected event data directly into a mapped
-destination without materializing the full event body.
+`lonejson_sse_push` delivers `data_chunk` callbacks as payload arrives, even
+before a physical line ends. The framer inserts one LF between `data:` fields,
+including empty fields. Raw chunks can split a line or a UTF-8 code point.
+Chunk bytes and event metadata pointers are borrowed for the duration of the
+callback. `begin_event` sees metadata available at the start of delivery.
+`end_event` sees final metadata and the total joined payload length.
 
-When a schema map is not the right abstraction, `lonejson_sse_push_json_value`
-and `lonejson_sse_finish_json_value` stream selected event bodies as arbitrary
-JSON values through one configured `lonejson_json_value` handle. That reuses
-the existing parse sink, parse visitor, and explicit capture modes without
-forcing a destination struct.
+`lonejson_sse_push_json` feeds selected payload fragments directly to the
+parser for a mapped destination. `lonejson_sse_push_json_value` feeds one
+arbitrary JSON value per selected event to a handle configured with a parse
+sink, visitor, or explicit capture. JSON key and string visitor chunks contain
+complete UTF-8 code points, even when a code point spans pushes. Use
+`lonejson_sse_json_options.event_names` to select events by name. When
+filtering, put `event:` before the first `data:` field. The empty string
+matches an unnamed event.
+
+The defaults are 64 KiB per physical line (`max_line_bytes`), 1 MiB of joined
+payload per raw or selected JSON event (`max_event_data_bytes`), and 1 MiB per
+metadata buffer (`max_buffered_bytes`). The line limit counts the field
+prefix and value. The payload limit includes inserted LFs. For a larger
+single-line event, raise both the line and payload limits. The framer streams
+payload bytes and retains bounded metadata. The
+[JSON visitor limits](large-values.md#visiting-arbitrary-json-values) apply
+in visitor mode. Mapped destinations and explicit capture can retain data.
+
+Stop supplying bytes to pause and resume with the next input when ready.
+Use the matching `finish` function at EOF to process a trailing event, and
+close the receiver when done. Keep the same consumer for an event and keep
+an active JSON destination valid through finish or close. A push or finish
+can fail after delivering some chunks. Treat the event as complete only
+after a successful `end_event` or decoded JSON event callback. Discard
+partial output on failure and resume at a known event boundary. A JSON visitor
+can return `LONEJSON_STATUS_CALLBACK_FAILED`. Push and finish propagate that
+status even when the visitor leaves the error output unset.
 
 ```c
 lonejson_sse *sse = lonejson_sse_open(NULL, &error);
 lonejson_sse_handler handler = { on_sse_begin, on_sse_data, on_sse_end };
 
-lonejson_sse_push(sse, bytes, len, &handler, user, &error);
-lonejson_sse_finish(sse, &handler, user, &error);
-lonejson_sse_close(sse);
+if (sse != NULL) {
+    status = lonejson_sse_push(sse, bytes, len, &handler, user, &error);
+    if (status == LONEJSON_STATUS_OK) {
+        status = lonejson_sse_finish(sse, &handler, user, &error);
+    }
+    lonejson_sse_close(sse);
+}
 ```
+
+The source tree's `examples/sse_json_value_stream.c` shows a complete program
+using a parse visitor.
 
 `lonejson_multipart_*` incrementally parses MIME multipart bodies from a
 `Content-Type` value containing a boundary. Headers are retained only for the

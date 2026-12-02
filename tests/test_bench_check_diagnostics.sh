@@ -4,10 +4,15 @@ repo_root=${1:-$(cd "$(dirname "$0")/.." && pwd -P)}
 work=$(mktemp -d "$repo_root/build/bench-controller-test.XXXXXX")
 trap 'status=$?; if [[ $status != 0 ]]; then cat "$work/log" >&2; fi; rm -rf "$work"; exit "$status"' EXIT
 export BENCH_TEST_EVENTS="$work/events" BENCH_TEST_MODE=pass
+export BENCH_TEST_ROUNDS=3
 fixture="$work/source"
 mkdir -p "$fixture/scripts" "$fixture/bench" "$fixture/build/host" "$fixture/perflogs/hosts/fixture/lua" "$work/bin"
-sed 's/^#define BENCH_SETTLE_SECONDS .*/#define BENCH_SETTLE_SECONDS 1u/' \
+# Both source orders occur in the fixture without spawning the production
+# number of workers. C and Lua measurement tests cover the full sample policy.
+sed -e "s/^#define BENCH_PROCESS_COUNT .*/#define BENCH_PROCESS_COUNT ${BENCH_TEST_ROUNDS}u/" \
+  -e 's/^#define BENCH_SETTLE_SECONDS .*/#define BENCH_SETTLE_SECONDS 1u/' \
   "$repo_root/bench/lonejson_measure.h" > "$fixture/bench/lonejson_measure.h"
+workers_per_runtime=$((2 * (BENCH_TEST_ROUNDS + 1)))
 printf '{}\n' > "$fixture/perflogs/hosts/fixture/baseline.json"
 printf '{}\n' > "$fixture/perflogs/hosts/fixture/lua/baseline.json"
 cat > "$fixture/Makefile" <<'EOF'
@@ -42,6 +47,10 @@ printf '%s %s %s %s\n' "$kind" "$$" "$5" "$6" >> "$BENCH_TEST_EVENTS"
 [[ "$BENCH_TEST_MODE" != worker-fail ]] || exit 17
 printf 'Lua measurement\n' > "$5"
 EOF
+cat > "$fixture/scripts/resolve_lua55.sh" <<'EOF'
+#!/usr/bin/env bash
+printf 'lua-fixture\n'
+EOF
 cat > "$fixture/build/host/lonejson_bench" <<'EOF'
 #!/usr/bin/env bash
 set -eu
@@ -64,7 +73,7 @@ case "$1" in
     fi
     printf 'C measurement\n' > "$3" ;;
   merge)
-    [[ $# == 403 ]]
+    [[ $# == $((4 + BENCH_TEST_ROUNDS)) ]]
     for file in "${@:5}"; do [[ -s "$file" ]]; done
     printf 'complete measurement\n' > "$2" ;;
   compare) exit 0 ;;
@@ -113,9 +122,9 @@ for mode in preflight-fail reference-fail prepare-fail worker-fail warmup-fail c
   grep -q '^warmup_c ' "$BENCH_TEST_EVENTS"
   grep -q '^warmup_lua ' "$BENCH_TEST_EVENTS"
   [[ $(grep -c '^identity$' "$BENCH_TEST_EVENTS") == 1 ]]
-  [[ $(grep -c '^c ' "$BENCH_TEST_EVENTS") == 800 ]]
-  [[ $(grep -c '^lua ' "$BENCH_TEST_EVENTS") == 800 ]]
-  [[ $(awk '/^(c|lua) /{print $2}' "$BENCH_TEST_EVENTS" | sort -u | wc -l) == 1600 ]]
+  [[ $(grep -c '^c ' "$BENCH_TEST_EVENTS") == "$workers_per_runtime" ]]
+  [[ $(grep -c '^lua ' "$BENCH_TEST_EVENTS") == "$workers_per_runtime" ]]
+  [[ $(awk '/^(c|lua) /{print $2}' "$BENCH_TEST_EVENTS" | sort -u | wc -l) -eq $((2 * workers_per_runtime)) ]]
   [[ $(grep -c '^gate ' "$BENCH_TEST_EVENTS") == 2 ]]
   [[ -s "$retained/candidate/c.json" && -s "$retained/candidate/lua.json" ]]
 done
@@ -123,9 +132,12 @@ done
 export BENCH_TEST_MODE=pass LONEJSON_BENCH_REFERENCE_REVISION=fixture
 : > "$BENCH_TEST_EVENTS"
 bash "$repo_root/scripts/benchmark.sh" compare "$fixture" "$work/compare" "$work/reference" > "$work/log" 2>&1
-[[ $(grep -c '^c ' "$BENCH_TEST_EVENTS") == 800 ]]
-[[ $(grep -c '^lua ' "$BENCH_TEST_EVENTS") == 800 ]]
-awk '/^(c|lua) / && !/-pilot[.]json / {if (/[/]reference[/]/) print "reference"; else print "candidate"; if (++count == 8) exit}' "$BENCH_TEST_EVENTS" > "$work/order"
+[[ $(grep -c '^c ' "$BENCH_TEST_EVENTS") == "$workers_per_runtime" ]]
+[[ $(grep -c '^lua ' "$BENCH_TEST_EVENTS") == "$workers_per_runtime" ]]
+awk '/^(c|lua) / && !/-pilot[.]json / {
+  print index($0, "/reference/") ? "reference" : "candidate"
+  if (++count == 8) exit
+}' "$BENCH_TEST_EVENTS" > "$work/order"
 printf '%s\n' reference candidate reference candidate candidate reference candidate reference > "$work/expected"
 cmp "$work/order" "$work/expected"
 if bash "$repo_root/scripts/benchmark.sh" freeze "$fixture" "$work/unclean-freeze" > "$work/log" 2>&1; then
@@ -139,7 +151,7 @@ cat > "$work/bin/timeout" <<EOF
 set -eu
 [[ \$1 == -k && \$2 == 1s && \$3 == 299s ]]
 shift 3
-exec '$real_timeout' -k 1s 0.3s "\$@"
+exec '$real_timeout' -k 1s 2s "\$@"
 EOF
 chmod +x "$work/bin/timeout"
 export BENCH_TEST_MODE=timeout

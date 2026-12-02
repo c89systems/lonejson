@@ -270,6 +270,8 @@ static int check_nonadjacent_surrogates(lonejson *runtime) {
 }
 
 static int check_split_utf8_pause(lonejson *runtime) {
+  static const char tail[] = "\x80\xc3\xa9\xe2\x82\xac"
+                             "x\"";
   lonejson_value_visitor visitor = lonejson_default_value_visitor();
   lonejson_value_visitor_stream *stream;
   size_t consumed;
@@ -286,10 +288,14 @@ static int check_split_utf8_pause(lonejson *runtime) {
   CHECK(stream->push(stream, "\x9f\x98", 2u, &consumed, NULL) ==
         LONEJSON_STATUS_OK);
   CHECK(consumed == 2u && out.calls == 0u);
-  CHECK(stream->push(stream, "\x80\"", 2u, &consumed, NULL) ==
+  CHECK(stream->push(stream, tail, sizeof(tail) - 1u, &consumed, NULL) ==
         LONEJSON_STATUS_PAUSED);
   CHECK(consumed == 1u && out.calls == 1u);
   CHECK(out.length == 4u && memcmp(out.text, "\xf0\x9f\x98\x80", 4u) == 0);
+  CHECK(stream->push(stream, tail + 1u, sizeof(tail) - 2u, &consumed, NULL) ==
+        LONEJSON_STATUS_PAUSED);
+  CHECK(consumed == sizeof(tail) - 3u && out.calls == 2u);
+  CHECK(out.length == 10u && memcmp(out.text + 4u, tail + 1u, consumed) == 0);
   CHECK(stream->push(stream, "\"", 1u, &consumed, NULL) == LONEJSON_STATUS_OK);
   CHECK(stream->finish(stream, NULL) == LONEJSON_STATUS_OK);
   stream->close(stream);

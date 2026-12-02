@@ -90,8 +90,10 @@ are no push, pull-request, tag, or release triggers. Repository access is read-o
 checkout credentials are not persisted, and no artifacts are uploaded or published.
 
 The job installs its Homebrew prerequisites, selects Bash 4.4+ through PATH, and
-uses the active Xcode/Apple tools and SDK with a macOS 15 deployment target. It
-records the exact checked-out commit and toolchain, then runs `make test` and
+uses the active Xcode/Apple tools and SDK with a macOS 15 deployment target.
+It selects GNU coreutils for the test fixtures and gives native macOS `stat`
+precedence for cpkt SDK validation. The job records the exact checked-out
+commit and toolchain, then runs `make test` and
 `make test-host-curl` serially. These exercise native Debug and full-feature Release
 C/Lua tests; failures remain visible in the Actions logs. Native macOS does not
 run the Linux Valgrind or AFL++ gates, or the full performance comparison.

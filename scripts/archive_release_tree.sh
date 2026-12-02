@@ -17,18 +17,19 @@ parent=$work
 cp -pRP "$stage" "$work/$name"
 (cd "$parent"; find "$name" -print | sort) >"$work/entries"
 # Normalize a disposable copy so Make's staging timestamps stay valid.
-# Retain executable intent and symbolic links;
+# Retain executable intent and symbolic links.
 # 1980 is also representable in ZIP's DOS timestamps.
 executable_paths=()
 regular_paths=()
+link_paths=()
 while IFS= read -r entry; do
   path="$parent/$entry"
-  if [[ ! -L "$path" ]]; then
-    if [[ -d "$path" || -x "$path" ]]; then
-      executable_paths+=("$path")
-    else
-      regular_paths+=("$path")
-    fi
+  if [[ -L "$path" ]]; then
+    link_paths+=("$path")
+  elif [[ -d "$path" || -x "$path" ]]; then
+    executable_paths+=("$path")
+  else
+    regular_paths+=("$path")
   fi
 done <"$work/entries"
 if [[ ${#executable_paths[@]} -ne 0 ]]; then
@@ -36,6 +37,11 @@ if [[ ${#executable_paths[@]} -ne 0 ]]; then
 fi
 if [[ ${#regular_paths[@]} -ne 0 ]]; then
   printf '%s\0' "${regular_paths[@]}" | xargs -0 chmod 644
+fi
+# Darwin applies the creation umask to symlinks. Normalize the links
+# themselves before either archive format records their modes.
+if [[ ${#link_paths[@]} -ne 0 && $(uname -s) == Darwin ]]; then
+  printf '%s\0' "${link_paths[@]}" | xargs -0 /bin/chmod -h 777
 fi
 while IFS= read -r entry; do
   printf '%s\0' "$parent/$entry"

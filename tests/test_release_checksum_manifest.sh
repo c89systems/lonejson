@@ -145,7 +145,7 @@ cmake -DLONEJSON_ROOT="$tmp_dir" -DLONEJSON_VERSION=1.2.3 \
   -DLONEJSON_CHECKSUM_SCOPE=binary -DVERIFY_ONLY=ON \
   -P "$repo_root/cmake/package_checksums.cmake"
 cp "$binary" "$tmp_dir/binary-preserved"
-sed -i '/liblonejson-1.2.3-armhf-linux-musl.tar.gz/d' "$binary"
+sed '/liblonejson-1\.2\.3-armhf-linux-musl\.tar\.gz$/d' "$tmp_dir/binary-preserved" >"$binary"
 if cmake -DLONEJSON_ROOT="$tmp_dir" -DLONEJSON_VERSION=1.2.3 \
     -DLONEJSON_CHECKSUM_SCOPE=binary -DVERIFY_ONLY=ON \
     -P "$repo_root/cmake/package_checksums.cmake" >"$tmp_dir/incomplete" 2>&1; then

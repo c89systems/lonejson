@@ -905,6 +905,65 @@ static LONEJSON__INLINE lonejson_status lonejson__deliver_key_text(
   return LONEJSON_STATUS_OK;
 }
 
+/* Once a decoded key outgrows token scratch, the first matching schema key
+ * supplies the prefix for the next comparison. Earlier fields have already
+ * failed, so a mismatch can continue the search from the next field. */
+static LONEJSON__NOINLINE void
+lonejson__match_key_chunk(lonejson_parser *parser, const unsigned char *data,
+                          size_t len) {
+  const lonejson_map *map = parser->frames[parser->frame_count - 1u].map;
+  const char *prefix;
+  size_t prefix_len;
+  size_t i;
+
+  if (parser->string_capture_mode == LONEJSON_STRING_CAPTURE_MAPPED_KEY) {
+    const lonejson_field *candidate = parser->key_candidate;
+    if (candidate == NULL) {
+      return;
+    }
+    prefix = candidate->json_key;
+    prefix_len = parser->key_prefix_len;
+    if (len <= candidate->json_key_len - prefix_len &&
+        memcmp(prefix + prefix_len, data, len) == 0) {
+      parser->key_prefix_len += len;
+      return;
+    }
+    i = (size_t)(candidate - map->fields) + 1u;
+  } else {
+    prefix = parser->token.data;
+    prefix_len = parser->token.len;
+    parser->token.len = 0u;
+    parser->string_capture_mode = LONEJSON_STRING_CAPTURE_MAPPED_KEY;
+    i = 0u;
+  }
+  parser->key_candidate = NULL;
+  if (map == NULL) {
+    return;
+  }
+  for (; i < map->field_count; ++i) {
+    const lonejson_field *field = &map->fields[i];
+    if (field->json_key_len >= prefix_len &&
+        len <= field->json_key_len - prefix_len &&
+        memcmp(field->json_key + prefix_len, data, len) == 0 &&
+        memcmp(field->json_key, prefix, prefix_len) == 0) {
+      parser->key_candidate = field;
+      parser->key_prefix_len = prefix_len + len;
+      return;
+    }
+  }
+}
+
+static LONEJSON__NOINLINE lonejson_status
+lonejson__finish_long_key(lonejson_parser *parser, lonejson_frame *frame) {
+  if (parser->key_candidate != NULL) {
+    return lonejson__deliver_key_text(parser, parser->key_candidate->json_key,
+                                      parser->key_prefix_len);
+  }
+  frame->pending_field = NULL;
+  frame->state = LONEJSON_FRAME_OBJECT_COLON;
+  return LONEJSON_STATUS_OK;
+}
+
 static LONEJSON__INLINE lonejson_status
 lonejson__deliver_token(lonejson_parser *parser, lonejson_lex_mode mode) {
   lonejson_frame *frame = (parser->frame_count != 0u)
@@ -912,12 +971,15 @@ lonejson__deliver_token(lonejson_parser *parser, lonejson_lex_mode mode) {
                               : NULL;
   const char *token_text;
 
-  token_text = lonejson__scratch_cstr(&parser->token);
-
   if (parser->lex_is_key) {
-    return lonejson__deliver_key_text(parser, token_text, parser->token.len);
+    if (parser->string_capture_mode == LONEJSON_STRING_CAPTURE_MAPPED_KEY) {
+      return lonejson__finish_long_key(parser, frame);
+    }
+    return lonejson__deliver_key_text(
+        parser, lonejson__scratch_cstr(&parser->token), parser->token.len);
   }
 
+  token_text = lonejson__scratch_cstr(&parser->token);
   if (frame == NULL) {
     if (!parser->root_started && parser->validate_only) {
       lonejson_status status = LONEJSON_STATUS_OK;
