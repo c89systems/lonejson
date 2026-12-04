@@ -26,20 +26,21 @@ make release
 Before cleanup or artifact production, its read-only
 `make lifecycle-version-contract` prerequisite requires a clean owning checkout
 attached to the authoritative default branch, a verified HEAD commit signature,
-exactly one lightweight release tag and no candidate override.
+exactly one lightweight release tag, the complete target inventory and no
+candidate override.
 `make release-baseline-check` then requires this host's frozen C and Lua
 benchmark files to exist and be recorded in HEAD. Missing or uncommitted
 baselines stop the release before cleanup. A read-only compatibility check also
 rejects references from an older measurement method or incompatible sampling
-policy before any cleanup or build. `release` then cleans generated
-state, runs the proof graph, reconstructs the source archive
-and verifies the complete upload inventory. The extracted source runs host C
+policy before any cleanup or build. `release` then cleans generated state, runs
+native checks, builds the target matrix and reconstructs the source archive.
+It verifies the complete upload inventory in one pass. The extracted source runs host C
 and Lua tests and builds its Lua release artifacts.
 
 Keep remote branch/tag refs unchanged until the clean local gate passes. Hosted
-CI is diagnostic, never release proof or a source of release artifacts; Darwin
-release proof uses local osxcross. A failed release stops for repair in a
-separately authorized iteration.
+CI is diagnostic. The final gate requires local osxcross before cleanup and
+verifies both the Darwin SDK and smoke ZIP. A failed release stops for repair
+in a separately authorized iteration.
 
 ## Products and verification scope
 
@@ -74,6 +75,10 @@ current configure without caching it. Use CMake's
 `-D LONEJSON_VERSION_OVERRIDE=X.Y.Z` only when that build directory should retain
 the override. `prerelease-hardening` adds performance benchmarks to `prerelease`;
 `prerelease-live` reports that no live external-provider gate is defined.
+
+Package candidates from a development commit with an unused release version.
+Packaging a version with an existing lightweight tag requires that tag's clean
+source. Normal compilation keeps generated headers under `build/`.
 
 The Lua source package prefers a curl-enabled native build when curl is
 available and otherwise falls back to a curl-free build. See the

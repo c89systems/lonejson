@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+# These fixture invocations select their own release presets.
+unset RELEASE_BUILD_PRESETS MAKEFLAGS GNUMAKEFLAGS
+
 # Prerelease proves the ordinary and binary graph. Only final release adds the
 # focused version fixture, clean, and all-component source reconstruction.
 
@@ -19,7 +22,14 @@ mkdir -p "$source_root/scripts" "$source_root/cmake" "$workspace/source-bin"
 cp "$makefile" "$source_root/Makefile"
 cp "$repo_root/scripts/require_build_workspace.sh" "$source_root/scripts/"
 cp "$repo_root/cmake/"{package_checksums,release_artifacts,lonejson_dist_dir,lonejson_build_workspace}.cmake "$source_root/cmake/"
-printf '#!/usr/bin/env bash\nprintf "1.2.3\\n"\n' >"$source_root/scripts/release_version.sh"
+cat >"$source_root/scripts/release_version.sh" <<'SH'
+#!/usr/bin/env bash
+if [[ ${1:-} == --check-package && ${TEST_DIRTY_LUA_SOURCE:-0} == 1 ]]; then
+  printf 'dirty tagged source\n' >&2
+  exit 1
+fi
+printf '1.2.3\n'
+SH
 printf '#!/usr/bin/env bash\nexit 1\n' >"$source_root/scripts/osxcross_available.sh"
 printf '#!/usr/bin/env bash\nprintf "x86_64-linux-gnu\\n"\n' >"$source_root/scripts/detect_native_target.sh"
 printf '#!/usr/bin/env bash\nexit 0\n' >"$source_root/scripts/cpkt-toolchains.sh"
@@ -70,6 +80,32 @@ if PATH="$workspace/source-bin:$PATH" SOURCE_SMOKE_FAIL=1 \
 fi
 grep -Fx 'source smoke' "$SOURCE_SMOKE_EVENTS" >/dev/null
 ! grep -F 'package-checksums' "$SOURCE_SMOKE_EVENTS"
+
+# A failed tag check must precede all staging work. Removing a document must
+# also invalidate an existing stage even though the file left the wildcard.
+mkdir -p "$source_root/"{docs,src/lua,src/impl}
+cat >"$source_root/scripts/stage_lua_rock_sources.sh" <<'SH'
+#!/usr/bin/env bash
+set -euo pipefail
+rm -rf -- "$2"
+mkdir -p "$2"
+cp -R "$1/docs" "$2/"
+SH
+chmod +x "$source_root/scripts/stage_lua_rock_sources.sh"
+lua_stage="$source_root/build/packaging/lua/lonejson-1.2.3"
+printf 'guide\n' >"$source_root/docs/guide.md"
+printf 'draft\n' >"$source_root/docs/draft.md"
+if TEST_DIRTY_LUA_SOURCE=1 make -s -C "$source_root" "$lua_stage" LUA_ROCK_SOURCES= \
+    >"$workspace/dirty-lua-stage.log" 2>&1; then
+  printf 'Lua staging accepted dirty tagged source\n' >&2; exit 1
+fi
+grep -F 'dirty tagged source' "$workspace/dirty-lua-stage.log" >/dev/null
+[[ ! -e "$lua_stage" ]]
+make -s -C "$source_root" "$lua_stage" LUA_ROCK_SOURCES=
+[[ -f "$lua_stage/docs/draft.md" ]]
+rm "$source_root/docs/draft.md"
+make -s -C "$source_root" "$lua_stage" LUA_ROCK_SOURCES=
+[[ -f "$lua_stage/docs/guide.md" && ! -e "$lua_stage/docs/draft.md" ]]
 
 require_text() {
   local text=$1
@@ -155,8 +191,23 @@ fi
 # contract must prevent clean and every later release command.
 cat >"$workspace/make" <<'MOCK_MAKE'
 #!/usr/bin/env bash
-printf '%s\n' "$*" >>"$TEST_RELEASE_GRAPH_LOG"
+set -euo pipefail
+printf '%s\n' "$1" >>"$TEST_RELEASE_GRAPH_LOG"
 if [[ "$1" == "${TEST_RELEASE_GRAPH_FAIL:-}" ]]; then exit 19; fi
+if [[ -n ${TEST_FINAL_RELEASE_PRESETS:-} ]]; then
+  case "$1" in
+    test)
+      if [[ ${RELEASE_BUILD_PRESETS+x} ]]; then
+        printf 'final release leaked RELEASE_BUILD_PRESETS into the native test step\n' >&2
+        exit 1
+      fi ;;
+    release-matrix-build|package-checksums|package-verify)
+      if [[ ${2:-} != "RELEASE_BUILD_PRESETS=$TEST_FINAL_RELEASE_PRESETS" ]]; then
+        printf 'final release step %s did not receive the complete inventory\n' "$1" >&2
+        exit 1
+      fi ;;
+  esac
+fi
 if [[ "$1" == release-pipeline ]]; then
   exec "$TEST_REAL_MAKE" -s -C "$TEST_REPO_ROOT" MAKE="$0" TIME_STEP="$TEST_TIME_STEP" release-pipeline
 fi
@@ -169,13 +220,19 @@ MOCK_TIME
 chmod +x "$workspace/make" "$workspace/time"
 export TEST_RELEASE_GRAPH_LOG="$workspace/graph"
 export TEST_REAL_MAKE="$(command -v make)" TEST_REPO_ROOT="$repo_root" TEST_TIME_STEP="$workspace/time"
-proof=(format-check test asan tsan valgrind test-e2e fuzz-smoke release-matrix)
+native_proof=(deps-host format-check test asan tsan valgrind test-e2e fuzz-smoke)
+proof=("${native_proof[@]}" release-matrix)
+make -s -C "$repo_root" MAKE="$workspace/make" TIME_STEP="$workspace/time" release-matrix
+printf '%s\n' release-matrix-build package-binary-checksums package-verify-binary >"$workspace/expected"
+diff -u "$workspace/expected" "$workspace/graph"
+: >"$workspace/graph"
 make -s -C "$repo_root" MAKE="$workspace/make" TIME_STEP="$workspace/time" prerelease
 printf '%s\n' "${proof[@]}" >"$workspace/expected"
 diff -u "$workspace/expected" "$workspace/graph"
 : >"$workspace/graph"
-make -s -C "$repo_root" MAKE="$workspace/make" TIME_STEP="$workspace/time" release
-printf '%s\n' lifecycle-version-contract release-baseline-check clean release-pipeline "${proof[@]}" package-source-smoke package-checksums package-verify >"$workspace/expected"
+TEST_FINAL_RELEASE_PRESETS='x86_64-linux-gnu-release x86_64-linux-musl-release aarch64-linux-gnu-release aarch64-linux-musl-release armhf-linux-gnu-release armhf-linux-musl-release arm64-apple-darwin-release' \
+  make -s -C "$repo_root" MAKE="$workspace/make" TIME_STEP="$workspace/time" release
+printf '%s\n' lifecycle-version-contract release-baseline-check clean release-pipeline "${native_proof[@]}" release-matrix-build package-source-smoke package-checksums package-verify >"$workspace/expected"
 diff -u "$workspace/expected" "$workspace/graph"
 : >"$workspace/graph"
 if TEST_RELEASE_GRAPH_FAIL=lifecycle-version-contract make -s -C "$repo_root" MAKE="$workspace/make" TIME_STEP="$workspace/time" release >"$workspace/failure.log" 2>&1; then
@@ -253,7 +310,7 @@ for index in "${!proof[@]}"; do
   diff -u "$workspace/expected" "$workspace/graph"
 done
 
-release_steps=(lifecycle-version-contract release-baseline-check clean release-pipeline "${proof[@]}" package-source-smoke package-checksums package-verify)
+release_steps=(lifecycle-version-contract release-baseline-check clean release-pipeline "${native_proof[@]}" release-matrix-build package-source-smoke package-checksums package-verify)
 for index in "${!release_steps[@]}"; do
   : >"$workspace/graph"
   if TEST_RELEASE_GRAPH_FAIL="${release_steps[index]}" make -s -C "$repo_root" \

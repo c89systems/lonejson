@@ -9,12 +9,17 @@ trap 'find "$tmp_dir" -type d ! -perm -u+w -exec chmod u+w {} +; rm -rf "$tmp_di
 # Full cleanup owns hidden state too and removes an alias itself, preserving
 # the external directory it points to.
 fixture="$tmp_dir/fixture"
-mkdir -p "$fixture/scripts" "$fixture/build/.hidden/cache" "$fixture/.cache/.hidden" "$fixture/dist/.hidden" "$tmp_dir/global"
+mkdir -p "$fixture/scripts" "$fixture/build/.hidden/cache" "$fixture/.cache/.hidden" \
+  "$fixture/dist/.hidden" "$tmp_dir/global/devenv"
 cp "$repo_root/scripts/clean.sh" "$fixture/scripts/"
 printf generated >"$fixture/build/.hidden/cache/module"
+printf generated >"$fixture/.cache/.hidden/toolchain"
+printf generated >"$fixture/dist/.hidden/artifact"
 printf retained >"$tmp_dir/global/sentinel"
+printf retained >"$tmp_dir/global/devenv/devenv.yaml"
 ln -s "$tmp_dir/global" "$fixture/build/borrowed"
-chmod 555 "$fixture/build/.hidden/cache" "$fixture/build/.hidden" "$tmp_dir/global"
+chmod 555 "$fixture/build/.hidden/cache" "$fixture/build/.hidden" \
+  "$fixture/.cache/.hidden" "$fixture/dist/.hidden" "$tmp_dir/global"
 CPKT_TOOLCHAIN_CACHE="$tmp_dir/global" CPKT_DEPENDENCY_CACHE="$tmp_dir/global" "$fixture/scripts/clean.sh"
 [[ ! -e "$fixture/build" && ! -e "$fixture/dist" && ! -e "$fixture/.cache" ]]
 [[ $(cat "$tmp_dir/global/sentinel") == retained ]]
@@ -22,6 +27,9 @@ CPKT_TOOLCHAIN_CACHE="$tmp_dir/global" CPKT_DEPENDENCY_CACHE="$tmp_dir/global" "
 ln -s "$tmp_dir/missing" "$fixture/build"
 "$fixture/scripts/clean.sh"
 [[ ! -L "$fixture/build" ]]
+ln -s "$tmp_dir/global" "$fixture/build"
+"$fixture/scripts/clean.sh"
+[[ ! -L "$fixture/build" && $(cat "$tmp_dir/global/devenv/devenv.yaml") == retained ]]
 
 # Selecting an external artifact directory must not leave the checkout's own
 # default dist behind during a full clean. Scoped cleanup preserves it.

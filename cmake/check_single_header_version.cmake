@@ -28,13 +28,13 @@ endfunction()
 
 execute_process(
   COMMAND "${CMAKE_COMMAND}" --build "${LONEJSON_BINARY_DIR}"
-          --target package-single-header
+          --target generate-single-header
   RESULT_VARIABLE build_status
   OUTPUT_VARIABLE build_out
   ERROR_VARIABLE build_err)
 if(NOT build_status EQUAL 0)
   message(FATAL_ERROR
-          "package-single-header build failed:\n${build_out}\n${build_err}")
+          "generate-single-header build failed:\n${build_out}\n${build_err}")
 endif()
 
 if(NOT EXISTS "${LONEJSON_SINGLE_HEADER_BUILD}")

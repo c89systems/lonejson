@@ -37,9 +37,7 @@ printf '%s\n' "$verify_script" | grep -F -- '$TARGET_CFLAGS $raw_compile_flags $
 printf '%s\n' "$verify_script" | grep -F -- '-D "CMAKE_TOOLCHAIN_FILE=$(target_toolchain_file "$target_id")"' >/dev/null
 printf '%s\n' "$verify_script" | grep -F -- 'scripts/discover_target_tools.sh' >/dev/null
 printf '%s\n' "$matrix_script" | grep -F -- 'package-darwin-smoke-bundle' >/dev/null
-printf '%s\n' "$matrix_script" | grep -F -- 'make package-verify' >/dev/null
 printf '%s\n' "$matrix_script" | grep -F -- 'scripts/osxcross_available.sh' >/dev/null
-printf '%s\n' "$matrix_script" | grep -F -- 'require_command qemu-x86_64' >/dev/null
 printf '%s\n' "$matrix_script" | grep -Fx -- 'set -euo pipefail' >/dev/null
 grep -F 'liblonejson.${LONEJSON_ABI_VERSION}.dylib' \
   "$darwin_smoke_script_path" >/dev/null
@@ -83,26 +81,7 @@ fi
 printf '%s\n' "$matrix_script" | grep -F -- '-D LONEJSON_BUILD_WITH_OPENSSL=ON' >/dev/null
 printf '%s\n' "$matrix_script" | grep -F -- '-D LONEJSON_BUILD_WITH_JWT=ON' >/dev/null
 printf '%s\n' "$matrix_script" | grep -F -- '-D LONEJSON_BUILD_WITH_OIDC=ON' >/dev/null
-printf '%s\n' "$matrix_script" | grep -F -- 'run_target x86_64-linux-gnu-release x86_64-linux-gnu package-archive-x86_64-linux-gnu' >/dev/null
 printf '%s\n' "$matrix_script" | grep -F -- 'ctest --no-tests=error' >/dev/null
-for non_host_target in \
-    'run_target x86_64-linux-musl-release x86_64-linux-musl package-archive-x86_64-linux-musl' \
-    'run_target aarch64-linux-gnu-release aarch64-linux-gnu package-archive-aarch64-linux-gnu' \
-    'run_target aarch64-linux-musl-release aarch64-linux-musl package-archive-aarch64-linux-musl' \
-    'run_target armhf-linux-gnu-release armhf-linux-gnu package-archive-armhf-linux-gnu' \
-    'run_target armhf-linux-musl-release armhf-linux-musl package-archive-armhf-linux-musl'; do
-  printf '%s\n' "$matrix_script" | grep -F -- "$non_host_target" >/dev/null
-done
-for target_id in \
-    x86_64-linux-gnu \
-    x86_64-linux-musl \
-    aarch64-linux-gnu \
-    aarch64-linux-musl \
-    armhf-linux-gnu \
-    armhf-linux-musl \
-    arm64-apple-darwin; do
-  printf '%s\n' "$matrix_script" | grep -F -- "\"\$repo_root/scripts/deps.sh\" $target_id" >/dev/null
-done
 printf '%s\n' "$cmake_lists" | grep -F -- '-DLONEJSON_BUILD_WITH_OPENSSL=${LONEJSON_BUILD_WITH_OPENSSL}' >/dev/null
 printf '%s\n' "$cmake_lists" | grep -F -- '-DLONEJSON_BUILD_WITH_JWT=${LONEJSON_BUILD_WITH_JWT}' >/dev/null
 printf '%s\n' "$cmake_lists" | grep -F -- '-DLONEJSON_BUILD_WITH_OIDC=${LONEJSON_BUILD_WITH_OIDC}' >/dev/null
@@ -174,10 +153,14 @@ armv7-eabihf--musl--stable-2026.08-1|arm-linux|arm-buildroot-linux-musleabihf
 EOF
 
 if [[ $(uname -s):$(uname -m) == Linux:x86_64 ]]; then
+  printf '#!/usr/bin/env bash\nprintf "x86_64-linux-gnu\\n"\n' >"$fake_bin/cmake"
   preflight_output="$(PATH="$fake_bin:/usr/bin:/bin" \
     CPKT_TOOLCHAIN_CACHE="$toolchain_cache" \
+    LONEJSON_RELEASE_TARGETS=aarch64-linux-gnu \
     LONEJSON_RELEASE_MATRIX_PREFLIGHT_ONLY=1 \
     "$matrix_script_path")"
+  printf '%s\n' "$preflight_output" | grep -Fx 'target=x86_64-linux-gnu' >/dev/null
+  printf '%s\n' "$preflight_output" | grep -Fx 'target=aarch64-linux-gnu' >/dev/null
   printf '%s\n' "$preflight_output" | grep -Fx 'Release matrix preflight completed successfully.' >/dev/null
 fi
 
@@ -200,7 +183,8 @@ SH
   chmod +x "$fixture/scripts/$script.sh"
 done
 printf '#!/bin/bash\nexit 1\n' >"$fixture/scripts/osxcross_available.sh"
-chmod +x "$fixture/scripts/osxcross_available.sh"
+printf '#!/bin/bash\nprintf "x86_64-linux-gnu\\n"\n' >"$fixture/scripts/detect_native_target.sh"
+chmod +x "$fixture/scripts/"{osxcross_available,detect_native_target}.sh
 for tool in cmake ctest make ninja luarocks qemu-x86_64 qemu-aarch64 qemu-arm; do
   cat >"$tmp_dir/recording-bin/$tool" <<'SH'
 #!/usr/bin/env bash
@@ -223,6 +207,7 @@ set_tests_properties(service PROPERTIES LABELS e2e TIMEOUT 5)
 TESTS
 done
 export TEST_MATRIX_EVENTS="$tmp_dir/matrix-events"
+unset LONEJSON_RELEASE_TARGETS
 printf retained >"$fixture/dist/retained.tar.gz"
 if ! PATH="$tmp_dir/recording-bin:$PATH" "$fixture/scripts/run_release_matrix.sh" >"$tmp_dir/matrix-output" 2>&1; then
   cat "$tmp_dir/matrix-output" >&2; exit 1
@@ -231,9 +216,32 @@ fi
 [[ $(grep -c '^ctest ' "$TEST_MATRIX_EVENTS") == 6 ]]
 [[ $(grep -c '^runtime ' "$TEST_MATRIX_EVENTS") == 6 ]]
 [[ $(grep -c '^cmake --build --preset package-archive-' "$TEST_MATRIX_EVENTS") == 6 ]]
-! grep -E 'clean|package-source|^cmake --build --preset package-checksums$|^make package-verify$' "$TEST_MATRIX_EVENTS"
-grep -Fx 'cmake --build --preset host --target package-binary-checksums' "$TEST_MATRIX_EVENTS"
-grep -Fx 'make package-verify-binary' "$TEST_MATRIX_EVENTS"
+awk '/^deps.sh / { ++deps } /^cmake --preset host / { configured = (deps == 6) } END { exit !configured }' \
+  "$TEST_MATRIX_EVENTS"
+if grep -E 'clean|package-source|package-.*checksums|package-verify' "$TEST_MATRIX_EVENTS"; then
+  printf 'matrix producer ran cleanup, source packaging, or artifact verification\n' >&2
+  exit 1
+fi
+
+# The same selected inventory drives the host checksum configuration and the
+# presets that actually build, test and package.
+: >"$TEST_MATRIX_EVENTS"
+selected_bin="$tmp_dir/selected-bin"
+mkdir "$selected_bin"
+for tool in bash date dirname sed; do
+  ln -s "$(command -v "$tool")" "$selected_bin/$tool"
+done
+for tool in cmake ctest make ninja luarocks qemu-aarch64; do
+  ln -s "$tmp_dir/recording-bin/$tool" "$selected_bin/$tool"
+done
+if ! PATH="$selected_bin" LONEJSON_RELEASE_TARGETS=aarch64-linux-gnu \
+    "$fixture/scripts/run_release_matrix.sh" >"$tmp_dir/matrix-selected" 2>&1; then
+  cat "$tmp_dir/matrix-selected" >&2; exit 1
+fi
+grep -Fx 'cmake --preset host -DLONEJSON_RELEASE_TARGETS=aarch64-linux-gnu' "$TEST_MATRIX_EVENTS" >/dev/null
+[[ $(grep '^runtime ' "$TEST_MATRIX_EVENTS") == 'runtime aarch64-linux-gnu' ]]
+[[ $(grep '^cmake --build --preset package-archive-' "$TEST_MATRIX_EVENTS") == \
+  'cmake --build --preset package-archive-aarch64-linux-gnu' ]]
 
 # The ordinary cross-test entry point must preserve the same preset scope.
 : >"$TEST_MATRIX_EVENTS"

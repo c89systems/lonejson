@@ -30,26 +30,19 @@ configure_release_target() {
 }
 
 run_target() {
-    preset="$1"
-    target_id="$2"
-    package_preset="$3"
+    local target_id=$1 preset="$1-release"
 
     printf '\n== %s ==\n' "$preset"
     configure_release_target "$preset" "$target_id"
     "$repo_root/scripts/time_step.sh" "matrix/$preset/build" cmake --build --preset "$preset"
-    "$repo_root/scripts/time_step.sh" "matrix/$preset/test" ctest --no-tests=error --preset "$preset" --output-on-failure
-    "$repo_root/scripts/time_step.sh" "matrix/$preset/package" cmake --build --preset "$package_preset"
-}
-
-run_build_only_target() {
-    preset="$1"
-    target_id="$2"
-    package_preset="$3"
-
-    printf '\n== %s ==\n' "$preset"
-    configure_release_target "$preset" "$target_id"
-    "$repo_root/scripts/time_step.sh" "matrix/$preset/build" cmake --build --preset "$preset"
-    "$repo_root/scripts/time_step.sh" "matrix/$preset/package" cmake --build --preset "$package_preset"
+    if [[ "$target_id" != arm64-apple-darwin ]]; then
+        "$repo_root/scripts/time_step.sh" "matrix/$preset/test" ctest --no-tests=error --preset "$preset" --output-on-failure
+    fi
+    "$repo_root/scripts/time_step.sh" "matrix/$preset/package" cmake --build --preset "package-archive-$target_id"
+    if [[ "$target_id" == arm64-apple-darwin ]]; then
+        ./scripts/smoke_darwin_release.sh "$preset"
+        cmake --build --preset "$preset" --target package-darwin-smoke-bundle
+    fi
 }
 
 require_command cmake
@@ -57,10 +50,6 @@ require_command ctest
 require_command make
 require_command ninja
 require_command luarocks
-require_command qemu-x86_64
-require_command qemu-aarch64
-require_command qemu-arm
-"$repo_root/scripts/cpkt-toolchains.sh" ensure all
 
 # LuaRocks and host-tooling checks compile host modules against the configured
 # build tree. They are exercised by the native release target, but cannot link
@@ -72,44 +61,53 @@ if darwin_description="$("$repo_root/scripts/osxcross_available.sh" 2>/dev/null)
     darwin_toolchain="$(printf '%s\n' "$darwin_description" | sed -n 's/^cc=//p')"
 fi
 
-if [ "${LONEJSON_RELEASE_MATRIX_PREFLIGHT_ONLY:-0}" = "1" ]; then
+cd "$repo_root"
+
+available_targets="x86_64-linux-gnu;x86_64-linux-musl;aarch64-linux-gnu;aarch64-linux-musl;armhf-linux-gnu;armhf-linux-musl"
+if [[ -x "$darwin_toolchain" ]]; then available_targets+=";arm64-apple-darwin"; fi
+targets=${LONEJSON_RELEASE_TARGETS-$available_targets}
+IFS=';' read -r -a target_ids <<<"$targets"
+if (( ${#target_ids[@]} == 0 )); then
+    printf 'release target inventory is empty\n' >&2
+    exit 1
+fi
+host_target=$("$repo_root/scripts/detect_native_target.sh")
+for target_id in "${target_ids[@]}"; do
+    if [[ ";$available_targets;" != *";$target_id;"* ]]; then
+        printf 'release target unavailable: %s\n' "$target_id" >&2
+        exit 1
+    fi
+    if [[ "$target_id" != "$host_target" && "$target_id" == *-linux-* ]]; then
+        arch=${target_id%%-*}
+        require_command "qemu-${arch/#armhf/arm}"
+    fi
+done
+
+dependency_targets=("${target_ids[@]}")
+if [[ ";$targets;" != *";$host_target;"* ]]; then
+    dependency_targets=("$host_target" "${dependency_targets[@]}")
+fi
+
+if [[ ${LONEJSON_RELEASE_MATRIX_PREFLIGHT_ONLY:-0} == 1 ]]; then
+    for target_id in "${dependency_targets[@]}"; do
+        "$repo_root/scripts/cpkt-toolchains.sh" ensure "$target_id"
+    done
     printf 'Release matrix preflight completed successfully.\n'
     exit 0
 fi
 
-cd "$repo_root"
-
-targets="x86_64-linux-gnu;x86_64-linux-musl;aarch64-linux-gnu;aarch64-linux-musl;armhf-linux-gnu;armhf-linux-musl"
-if [[ -n "$darwin_toolchain" ]]; then targets+=";arm64-apple-darwin"; fi
+for target_id in "${dependency_targets[@]}"; do
+    "$repo_root/scripts/deps.sh" "$target_id"
+done
 cmake --preset host "-DLONEJSON_RELEASE_TARGETS=$targets"
-
-"$repo_root/scripts/deps.sh" x86_64-linux-gnu
-"$repo_root/scripts/deps.sh" x86_64-linux-musl
-"$repo_root/scripts/deps.sh" aarch64-linux-gnu
-"$repo_root/scripts/deps.sh" aarch64-linux-musl
-"$repo_root/scripts/deps.sh" armhf-linux-gnu
-"$repo_root/scripts/deps.sh" armhf-linux-musl
-run_target x86_64-linux-gnu-release x86_64-linux-gnu package-archive-x86_64-linux-gnu
-run_target x86_64-linux-musl-release x86_64-linux-musl package-archive-x86_64-linux-musl
-run_target aarch64-linux-gnu-release aarch64-linux-gnu package-archive-aarch64-linux-gnu
-run_target aarch64-linux-musl-release aarch64-linux-musl package-archive-aarch64-linux-musl
-run_target armhf-linux-gnu-release armhf-linux-gnu package-archive-armhf-linux-gnu
-run_target armhf-linux-musl-release armhf-linux-musl package-archive-armhf-linux-musl
-if [ -n "$darwin_toolchain" ] && [ -x "$darwin_toolchain" ]; then
-    darwin_tool_bin="$(dirname -- "$darwin_toolchain")"
-    export PATH="$darwin_tool_bin:$PATH"
-    "$repo_root/scripts/deps.sh" arm64-apple-darwin
-    run_build_only_target arm64-apple-darwin-release arm64-apple-darwin package-archive-arm64-apple-darwin
-    ./scripts/smoke_darwin_release.sh arm64-apple-darwin-release
-    cmake --build --preset arm64-apple-darwin-release --target package-darwin-smoke-bundle
-else
-    printf '\n== arm64-apple-darwin-release ==\n'
-    printf 'Skipping Darwin release target: local osxcross toolchain is unavailable\n'
-fi
+for target_id in "${target_ids[@]}"; do
+    if [[ "$target_id" == arm64-apple-darwin ]]; then
+        darwin_tool_bin="$(dirname -- "$darwin_toolchain")"
+        PATH="$darwin_tool_bin:$PATH" run_target "$target_id"
+    else
+        run_target "$target_id"
+    fi
+done
 
 "$repo_root/scripts/time_step.sh" matrix/single-header cmake --build --preset package-single-header
 "$repo_root/scripts/time_step.sh" matrix/lua-products make release-lua-artifacts
-"$repo_root/scripts/time_step.sh" matrix/checksums cmake --build --preset host --target package-binary-checksums
-"$repo_root/scripts/time_step.sh" matrix/verify make package-verify-binary
-
-printf '\nRelease matrix completed successfully.\n'

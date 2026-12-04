@@ -553,6 +553,16 @@
       }
     },
     {
+      "name": "arm64-apple-darwin-release",
+      "inherits": "host-curl",
+      "configurePreset": "arm64-apple-darwin-release",
+      "condition": {
+        "type": "equals",
+        "lhs": "${hostSystemName}",
+        "rhs": "Darwin"
+      }
+    },
+    {
       "name": "e2e",
       "configurePreset": "host-curl",
       "filter": { "include": { "label": "e2e" } },

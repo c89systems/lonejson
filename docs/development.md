@@ -69,11 +69,12 @@ or the declared global cpkt cache. SDK archives use
 Acquisition verifies SHA-256 before extracting into checkout-local `.cache/`.
 
 The core JSON library has no cpkt API dependency. Optional curl/auth features
-and Lua use [`c89systems/cpkt` 0.6.1](https://github.com/c89systems/cpkt/releases/tag/v0.6.1),
+and Lua use [`c89systems/cpkt` 0.8.0](https://github.com/c89systems/cpkt/releases/tag/v0.8.0),
 including curl 8.22.0, OpenSSL 3.6.5 and Lua 5.5.1. Acquisition verifies package
 group, version and target. `LONEJSON_CPKT_ROOT` selects its independently
-extracted core SDK; do not merge provider prefixes. Neither `cpktdb` nor
-`cpktmisc` is required.
+extracted core SDK. Configuration validates its pinned version and target
+before use. Keep provider prefixes separate. Neither `cpktdb` nor `cpktmisc`
+is required.
 
 `make cross-build` builds the Linux cross presets; `make cross-test` (alias
 `test-cross`) executes their QEMU coverage. `make build-release` prepares only
@@ -93,9 +94,10 @@ The job installs its Homebrew prerequisites, selects Bash 4.4+ through PATH, and
 uses the active Xcode/Apple tools and SDK with a macOS 15 deployment target.
 It selects GNU coreutils for the test fixtures and gives native macOS `stat`
 precedence for cpkt SDK validation. The job records the exact checked-out
-commit and toolchain, then runs `make test` and
-`make test-host-curl` serially. These exercise native Debug and full-feature Release
-C/Lua tests; failures remain visible in the Actions logs. Native macOS does not
+commit and toolchain, then runs `make test` and the native
+`arm64-apple-darwin-release` CMake and CTest presets serially. It builds and runs
+CMake and pkg-config consumers before and after relocating the native SDK.
+Native macOS does not
 run the Linux Valgrind or AFL++ gates, or the full performance comparison.
 
 GitHub requires the workflow file on the default branch before manual dispatch

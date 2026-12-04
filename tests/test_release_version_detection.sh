@@ -11,7 +11,14 @@ cat >"$workspace/bin/git" <<'EOF'
 #!/usr/bin/env bash
 shift 2
 case "$1" in
-  rev-parse) printf '%s\n' "$TEST_VERSION_ROOT" ;;
+  rev-parse)
+    case "$2" in
+      --show-toplevel) printf '%s\n' "$TEST_VERSION_ROOT" ;;
+      HEAD) printf '%s\n' "${TEST_PACKAGE_HEAD:-tagged}" ;;
+      --verify) [[ "$4" == refs/tags/v1.2.3 ]] && printf '%s\n' tagged ;;
+      *) exit 1 ;;
+    esac ;;
+  status) printf '%s\n' "${TEST_PACKAGE_DIRTY:-}" ;;
   tag) printf '%s\n' "$TEST_VERSION_TAGS" ;;
   cat-file)
     case "${TEST_VERSION_OBJECT:-}:$3" in
@@ -26,7 +33,7 @@ EOF
 chmod +x "$workspace/bin/git"
 detect() {
   PATH="$workspace/bin:$PATH" TEST_VERSION_ROOT="$root" \
-    "$root/scripts/release_version.sh"
+    "$root/scripts/release_version.sh" "$@"
 }
 TEST_VERSION_TAGS=v1.2.3 detect | grep -qx 1.2.3
 # Annotated and signed releases both have Git object type "tag".
@@ -42,3 +49,15 @@ grep -F 'ambiguous exact lightweight release tags' "$workspace/ambiguous.log" >/
 if TEST_VERSION_TAGS= LONEJSON_VERSION_OVERRIDE=bad detect >"$workspace/invalid.log" 2>&1; then
   printf 'invalid version override accepted\n' >&2; exit 1
 fi
+detect --check-package 1.2.3
+for package_state in TEST_PACKAGE_DIRTY=changed TEST_PACKAGE_HEAD=another-commit; do
+  if (
+    export "$package_state"
+    detect --check-package 1.2.3
+  ) >"$workspace/package-version.log" 2>&1; then
+    printf 'allowed a released version to be packaged from %s\n' "$package_state" >&2
+    exit 1
+  fi
+  grep -F 'cannot package v1.2.3 without its clean tagged source' "$workspace/package-version.log"
+done
+TEST_PACKAGE_DIRTY=changed detect --check-package 0.0.0

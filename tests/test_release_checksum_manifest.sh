@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+# The fixture controls preset selection and Darwin readiness independently.
+unset RELEASE_BUILD_PRESETS MAKEFLAGS GNUMAKEFLAGS
+
 workspace_root="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)"
 mkdir -p "$workspace_root/build"
 
@@ -107,7 +110,8 @@ done
 # The default Make inventory also follows changes in optional Darwin readiness.
 cat >"$tmp_dir/source/scripts/osxcross_available.sh" <<'SH'
 #!/usr/bin/env bash
-[[ ${TEST_DARWIN_AVAILABLE:-0} == 1 ]]
+[[ ${TEST_DARWIN_AVAILABLE:-0} == 1 ]] || exit 1
+printf '%s\n' 'source=osxcross+bootlin-host-mig' 'status=ready'
 SH
 for selected in x86_64-linux-gnu x86_64-linux-musl aarch64-linux-gnu aarch64-linux-musl armhf-linux-gnu armhf-linux-musl arm64-apple-darwin; do
   printf '%s\n' custom >"$custom_dist_dir/liblonejson-${default_version}-${selected}.tar.gz"

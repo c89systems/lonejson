@@ -31,6 +31,13 @@ lua_openssl_without_jwt_build_dir="$tmp_dir/lua-openssl-without-jwt-build"
 missing_config_root="$tmp_dir/missing-config-root"
 missing_openssl_config_root="$tmp_dir/missing-openssl-config-root"
 
+write_core_identity() {
+  local root=$1 version=$2 target=$3
+  mkdir -p "$root/share/cpkt/packages"
+  printf '{"group":"core","release_version":"%s","target_id":"%s"}\n' \
+    "$version" "$target" >"$root/share/cpkt/packages/core.json"
+}
+
 mkdir -p "$fake_root/include" "$fake_root/lib/cmake/CURL" "$fake_root/lib/cmake/OpenSSL"
 touch "$fake_root/include/lua.h" "$fake_root/lib/liblua.so"
 cat >"$fake_root/lib/cmake/CURL/CURLConfig.cmake" <<'EOF'
@@ -143,6 +150,21 @@ set(CMAKE_FIND_ROOT_PATH "$tmp_dir/nonexistent-sysroot")
 set(CMAKE_FIND_ROOT_PATH_MODE_PACKAGE ONLY)
 EOF
 
+for identity in '0.6.1 x86_64-linux-gnu' '0.8.0 aarch64-linux-gnu'; do
+  read -r version target <<<"$identity"
+  write_core_identity "$fake_root" "$version" "$target"
+  if cmake -S "$repo_root" -B "$tmp_dir/wrong-cpkt-identity" -G Ninja \
+      -D CMAKE_TOOLCHAIN_FILE="$fake_toolchain" \
+      -D LONEJSON_CPKT_ROOT="$fake_root" -D LONEJSON_BUILD_WITH_CURL=ON \
+      >"$tmp_dir/wrong-cpkt-identity.log" 2>&1; then
+    printf 'CMake accepted cpkt %s for x86_64-linux-gnu\n' "$identity" >&2
+    exit 1
+  fi
+  grep -F "Wrong cpkt package identity: core/$version/$target" \
+    "$tmp_dir/wrong-cpkt-identity.log" >/dev/null
+done
+write_core_identity "$fake_root" 0.8.0 x86_64-linux-gnu
+
 cmake -S "$repo_root" -B "$root_build_dir" \
   -G Ninja \
   -D CMAKE_TOOLCHAIN_FILE="$fake_toolchain" \
@@ -234,7 +256,7 @@ fi
 grep -F 'LONEJSON_CPKT_ROOT does not exist' \
   "$tmp_dir/missing-root.log" >/dev/null
 
-mkdir -p "$missing_config_root"
+write_core_identity "$missing_config_root" 0.8.0 x86_64-linux-gnu
 if cmake -S "$repo_root" -B "$missing_config_build_dir" \
   -G Ninja \
   -D LONEJSON_BUILD_WITH_CURL=ON \
@@ -249,6 +271,7 @@ grep -F 'LONEJSON_CPKT_ROOT is missing CURLConfig.cmake' \
   "$tmp_dir/missing-config.log" >/dev/null
 
 mkdir -p "$missing_openssl_config_root/lib/cmake/CURL"
+write_core_identity "$missing_openssl_config_root" 0.8.0 x86_64-linux-gnu
 cp "$fake_root/lib/cmake/CURL/CURLConfig.cmake" \
   "$missing_openssl_config_root/lib/cmake/CURL/CURLConfig.cmake"
 if cmake -S "$repo_root" -B "$missing_openssl_config_build_dir" \

@@ -579,12 +579,12 @@ cat >"$package_root/share/lonejson/dependencies.json" <<'EOF'
   "dependencies": [
     {
       "target_id": "x86_64-linux-gnu",
-      "source_url": "https://github.com/c89systems/cpkt/releases/download/v0.6.1/cpkt-0.6.1-x86_64-linux-gnu.tar.gz",
-      "sha256": "99625b7889f78b6e467d38e7dbec08d9d0ed6f599ff4571244060ce67c6ca62f",
-      "archive_name": "cpkt-0.6.1-x86_64-linux-gnu.tar.gz",
+      "source_url": "https://github.com/c89systems/cpkt/releases/download/v0.8.0/cpkt-0.8.0-x86_64-linux-gnu.tar.gz",
+      "sha256": "7a9f2c1de42beec5fb324ac9c8b5a8005c17fb98003d9625eb5ad5ad228ba941",
+      "archive_name": "cpkt-0.8.0-x86_64-linux-gnu.tar.gz",
       "bundled": false,
       "name": "cpkt",
-      "version": "0.6.1",
+      "version": "0.8.0",
       "source_system": "GitHub release",
       "license": "MIT",
       "external": false,
@@ -596,9 +596,9 @@ cat >"$package_root/share/lonejson/dependencies.json" <<'EOF'
     },
     {
       "target_id": "x86_64-linux-gnu",
-      "source_url": "https://github.com/c89systems/cpkt/releases/download/v0.6.1/cpkt-0.6.1-x86_64-linux-gnu.tar.gz",
-      "sha256": "99625b7889f78b6e467d38e7dbec08d9d0ed6f599ff4571244060ce67c6ca62f",
-      "archive_name": "cpkt-0.6.1-x86_64-linux-gnu.tar.gz",
+      "source_url": "https://github.com/c89systems/cpkt/releases/download/v0.8.0/cpkt-0.8.0-x86_64-linux-gnu.tar.gz",
+      "sha256": "7a9f2c1de42beec5fb324ac9c8b5a8005c17fb98003d9625eb5ad5ad228ba941",
+      "archive_name": "cpkt-0.8.0-x86_64-linux-gnu.tar.gz",
       "bundled": false,
       "name": "curl",
       "version": "8.22.0",
@@ -609,9 +609,9 @@ cat >"$package_root/share/lonejson/dependencies.json" <<'EOF'
     },
     {
       "target_id": "x86_64-linux-gnu",
-      "source_url": "https://github.com/c89systems/cpkt/releases/download/v0.6.1/cpkt-0.6.1-x86_64-linux-gnu.tar.gz",
-      "sha256": "99625b7889f78b6e467d38e7dbec08d9d0ed6f599ff4571244060ce67c6ca62f",
-      "archive_name": "cpkt-0.6.1-x86_64-linux-gnu.tar.gz",
+      "source_url": "https://github.com/c89systems/cpkt/releases/download/v0.8.0/cpkt-0.8.0-x86_64-linux-gnu.tar.gz",
+      "sha256": "7a9f2c1de42beec5fb324ac9c8b5a8005c17fb98003d9625eb5ad5ad228ba941",
+      "archive_name": "cpkt-0.8.0-x86_64-linux-gnu.tar.gz",
       "bundled": false,
       "name": "openssl",
       "version": "3.6.5",
@@ -628,7 +628,7 @@ EOF
 for defect in sha256 license bundled external version malformed; do
   cp "$package_root/share/lonejson/dependencies.json" "$tmp_dir/manifest-$defect.json"
   case "$defect" in
-    sha256) perl -pi -e 's/99625b78/00000000/g' "$tmp_dir/manifest-$defect.json" ;;
+    sha256) perl -pi -e 's/7a9f2c1d/00000000/g' "$tmp_dir/manifest-$defect.json" ;;
     license) perl -pi -e 's/Apache-2.0/MIT/' "$tmp_dir/manifest-$defect.json" ;;
     bundled) perl -pi -e 's/"bundled": false/"bundled": true/g' "$tmp_dir/manifest-$defect.json" ;;
     external) perl -pi -e 's/"external": true/"external": false/g' "$tmp_dir/manifest-$defect.json" ;;
@@ -663,18 +663,32 @@ EOF
 # normalize the static archive's internal headers as well as the outer tar.
 produced_version=0.51.0
 produced_name="liblonejson-$produced_version-x86_64-linux-gnu"
+if cmake -D "LONEJSON_ROOT=$repo_root" -D "LONEJSON_BINARY_DIR=$tmp_dir/unpinned-build" \
+    -D LONEJSON_BUILD_WITH_CURL=ON -D LONEJSON_BUILD_WITH_OPENSSL=ON \
+    -D LONEJSON_BUILD_WITH_JWT=ON -D LONEJSON_BUILD_WITH_OIDC=ON \
+    -P "$repo_root/cmake/package_archive.cmake" >"$tmp_dir/unpinned.log" 2>&1; then
+  printf 'SDK producer accepted a build without a pinned cpkt bundle\n' >&2
+  exit 1
+fi
+grep -F 'package-archive requires LONEJSON_CPKT_ROOT' "$tmp_dir/unpinned.log" >/dev/null
 mkdir -p "$tmp_dir/scripts" "$tmp_dir/cmake" "$tmp_dir/tools/lifecycle/scripts"
 cp "$repo_root/scripts/"{archive_release_tree,require_build_workspace,discover_target_tools,cpkt-toolchains,cpkt-native-apple,require_cache_path}.sh "$tmp_dir/scripts/"
 cp "$repo_root/tools/lifecycle/scripts/"*.sh "$tmp_dir/tools/lifecycle/scripts/"
 cp "$repo_root/cmake/"{lonejson_build_workspace,lonejson_target_tools,lonejson_dist_dir,cpkt_metadata}.cmake "$tmp_dir/cmake/"
-cp "$repo_root/LICENSE" "$repo_root/README.md" "$tmp_dir/"
-cp -R "$repo_root/docs" "$tmp_dir/docs"
+mkdir -p "$dependency_root/share/cpkt/packages"
+printf '%s\n' '{"group":"core","release_version":"0.8.0","target_id":"x86_64-linux-gnu"}' \
+  >"$dependency_root/share/cpkt/packages/core.json"
 cat >"$build_root/x86_64-linux-gnu-release/cmake_install.cmake" <<EOF
 file(COPY "$package_root/" DESTINATION "\${CMAKE_INSTALL_PREFIX}")
+file(COPY "$repo_root/LICENSE" "$repo_root/README.md" "$repo_root/docs"
+  DESTINATION "\${CMAKE_INSTALL_PREFIX}/share/doc/liblonejson")
+file(COPY "$repo_root/examples/json_value_visitor_stream.c"
+  DESTINATION "\${CMAKE_INSTALL_PREFIX}/share/doc/liblonejson/examples")
 EOF
 for mask in 022 077; do
   (umask "$mask"; cmake -D "LONEJSON_ROOT=$tmp_dir" \
     -D "LONEJSON_BINARY_DIR=$build_root/x86_64-linux-gnu-release" \
+    -D "LONEJSON_CPKT_ROOT=$dependency_root" \
     -D "LONEJSON_VERSION=$produced_version" -D LONEJSON_TARGET_ID=x86_64-linux-gnu \
     -D LONEJSON_ABI_VERSION=29 -D CMAKE_SIZEOF_VOID_P=8 \
     -D LONEJSON_SHARED_LIB_NAME=liblonejson.so -D LONEJSON_STATIC_LIB_NAME=liblonejson.a \
@@ -692,6 +706,8 @@ produced_sdk="$tmp_dir/produced/$produced_name"
 for doc in "$repo_root"/docs/*.md; do
   cmp "$doc" "$produced_sdk/share/doc/liblonejson/docs/${doc##*/}"
 done
+cmp "$repo_root/examples/json_value_visitor_stream.c" \
+  "$produced_sdk/share/doc/liblonejson/examples/json_value_visitor_stream.c"
 
 cat >"$tmp_dir/version-probe/CMakeLists.txt" <<'EOF'
 cmake_minimum_required(VERSION 3.21)

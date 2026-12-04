@@ -152,25 +152,10 @@ if(DEFINED LONEJSON_CPKT_EXPECTED_SHA256_OVERRIDE)
   set(_expected_sha256 "${LONEJSON_CPKT_EXPECTED_SHA256_OVERRIDE}")
 endif()
 set(_dependency_identity
-  "cache-layout=3\ncomponent=cpkt\nversion=${LONEJSON_CPKT_VERSION}\ntarget=${_target_id}\nurl=${_url}\nsha256=${_expected_sha256}\n")
+  "cache-layout=4\ncomponent=cpkt\nversion=${LONEJSON_CPKT_VERSION}\ntarget=${_target_id}\nurl=${_url}\nsha256=${_expected_sha256}\n")
 
 function(lonejson_validate_cpkt_bundle extract_root filename target_id curl_version_out openssl_version_out)
-  set(_manifest "${extract_root}/share/cpkt/packages/core.json")
-  if(NOT EXISTS "${_manifest}")
-    message(FATAL_ERROR "Downloaded cpkt bundle ${filename} is missing its core package manifest")
-  endif()
-  file(READ "${_manifest}" _package)
-  foreach(_field group release_version target_id)
-    string(JSON _${_field} ERROR_VARIABLE _error GET "${_package}" ${_field})
-    if(_error)
-      message(FATAL_ERROR "Invalid cpkt core package manifest: ${_error}")
-    endif()
-  endforeach()
-  if(NOT _group STREQUAL "core" OR
-      NOT _release_version STREQUAL LONEJSON_CPKT_PINNED_VERSION OR
-      NOT _target_id STREQUAL target_id)
-    message(FATAL_ERROR "Wrong cpkt package identity: ${_group}/${_release_version}/${_target_id}; expected core/${LONEJSON_CPKT_PINNED_VERSION}/${target_id}")
-  endif()
+  lonejson_require_cpkt_identity("${extract_root}" "${target_id}")
   set(_curl_version_header "${extract_root}/include/curl/curlver.h")
   set(_openssl_version_header "${extract_root}/include/openssl/opensslv.h")
   if(target_id MATCHES "apple-darwin$")
@@ -245,8 +230,9 @@ file(MAKE_DIRECTORY "${_staging_root}")
 message(STATUS "Extracting ${_archive_path} to ${_extract_root}")
 # The SDK manifest records exact payload modes. Preserve the verified
 # archive's modes independently of the caller's umask.
+# Use fresh timestamps so incremental builds detect replaced SDK inputs.
 execute_process(
-  COMMAND tar --no-same-owner -xpf "${_archive_path}"
+  COMMAND tar --no-same-owner -mxpf "${_archive_path}"
   WORKING_DIRECTORY "${_staging_root}"
   COMMAND_ERROR_IS_FATAL ANY)
 

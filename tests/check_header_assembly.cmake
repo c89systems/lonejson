@@ -18,13 +18,17 @@ execute_process(COMMAND "${CMAKE_COMMAND}"
   "-DLONEJSON_INTERNAL_IMPL=${work}/input/implementation.h"
   "-DLONEJSON_SINGLE_HEADER_BUILD=${work}/out/header.h"
   "-DLONEJSON_SINGLE_HEADER_BUILD_ALIAS=${work}/alias/lonejson.h"
-  "-DLONEJSON_SINGLE_HEADER_DIST_GZ=${work}/release.h.gz"
+  "-DLONEJSON_SINGLE_HEADER_RELEASE_GZ=${work}/release.h.gz"
+  "-DLONEJSON_DIST_DIR=${work}/dist"
   "-DLONEJSON_CLANG_FORMAT_BIN=${work}/must-not-run"
   -DLONEJSON_VERSION=9.8.7
-  -P "${ROOT}/cmake/package_single_header.cmake"
+  -P "${ROOT}/cmake/generate_single_header.cmake"
   RESULT_VARIABLE status)
 if(NOT status EQUAL 0)
   message(FATAL_ERROR "Header assembly failed without a formatter")
+endif()
+if(EXISTS "${work}/dist")
+  message(FATAL_ERROR "Header assembly wrote to the artifact directory")
 endif()
 file(READ "${work}/out/header.h" header)
 file(READ "${work}/alias/lonejson.h" alias)

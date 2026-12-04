@@ -136,7 +136,7 @@ set(LONEJSON_TARGET_LIBC "" CACHE STRING "Artifact libc suffix for Linux targets
 set(LONEJSON_STACK_USAGE_TARGETS "")
 set(LONEJSON_SINGLE_HEADER_BUILD "${LONEJSON_GENERATED_INCLUDE_DIR}/lonejson_single_header.h")
 set(LONEJSON_SINGLE_HEADER_BUILD_ALIAS "${LONEJSON_SINGLE_HEADER_ALIAS_INCLUDE_DIR}/lonejson.h")
-set(LONEJSON_SINGLE_HEADER_DIST_GZ "${LONEJSON_DIST_DIR}/lonejson-${LONEJSON_RESOLVED_VERSION}.h.gz")
+set(LONEJSON_SINGLE_HEADER_RELEASE_GZ "${LONEJSON_GENERATED_DIR}/lonejson-${LONEJSON_RESOLVED_VERSION}.h.gz")
 
 include(cmake/LonejsonLinkWarnings.cmake)
 
@@ -243,6 +243,10 @@ elseif(LONEJSON_TARGET_OS_LOWER STREQUAL "darwin" AND
   set(LONEJSON_TARGET_ID "arm64-apple-darwin")
 else()
   set(LONEJSON_TARGET_ID "${LONEJSON_TARGET_ARCH_LOWER}-${LONEJSON_TARGET_OS_LOWER}")
+endif()
+if(LONEJSON_CPKT_ROOT AND IS_DIRECTORY "${LONEJSON_CPKT_ROOT}")
+  include(cmake/cpkt_metadata.cmake)
+  lonejson_require_cpkt_identity("${LONEJSON_CPKT_ROOT}" "${LONEJSON_TARGET_ID}")
 endif()
 set(LONEJSON_RELEASE_TARGET_IDS
   x86_64-linux-gnu
@@ -1174,7 +1178,7 @@ if(LONEJSON_BUILD_TESTS)
     LONEJSON_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
   target_include_directories(lonejson_short_names_tests PRIVATE
     "${LONEJSON_SINGLE_HEADER_ALIAS_INCLUDE_DIR}")
-  add_dependencies(lonejson_short_names_tests package-single-header)
+  add_dependencies(lonejson_short_names_tests generate-single-header)
   lonejson_configure_c_target(lonejson_short_names_tests)
   add_test(NAME lonejson_short_names_tests COMMAND lonejson_short_names_tests)
   list(APPEND LONEJSON_STACK_USAGE_TARGETS lonejson_short_names_tests)
@@ -1183,7 +1187,7 @@ if(LONEJSON_BUILD_TESTS)
     tests/test_short_names_disabled.c)
   target_include_directories(lonejson_short_names_disabled_tests PRIVATE
     "${LONEJSON_SINGLE_HEADER_ALIAS_INCLUDE_DIR}")
-  add_dependencies(lonejson_short_names_disabled_tests package-single-header)
+  add_dependencies(lonejson_short_names_disabled_tests generate-single-header)
   lonejson_configure_c_target(lonejson_short_names_disabled_tests)
   add_test(NAME lonejson_short_names_disabled_tests
     COMMAND lonejson_short_names_disabled_tests)
@@ -1194,7 +1198,7 @@ if(LONEJSON_BUILD_TESTS)
   target_include_directories(lonejson_single_header_strict_warning_tests PRIVATE
     "${LONEJSON_SINGLE_HEADER_ALIAS_INCLUDE_DIR}")
   add_dependencies(lonejson_single_header_strict_warning_tests
-    package-single-header)
+    generate-single-header)
   lonejson_configure_strict_downstream_target(
     lonejson_single_header_strict_warning_tests)
   add_test(NAME lonejson_single_header_strict_warning_tests
@@ -1223,7 +1227,8 @@ if(LONEJSON_BUILD_TESTS)
       -c "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_single_header_strict_warnings.c"
       -o "${LONEJSON_SINGLE_HEADER_STRICT_TOOLCHAIN_OBJECT}"
     DEPENDS
-      package-single-header
+      generate-single-header
+      "${LONEJSON_SINGLE_HEADER_BUILD_ALIAS}"
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_single_header_strict_warnings.c"
     VERBATIM)
   add_custom_target(lonejson_single_header_strict_toolchain ALL
@@ -1239,7 +1244,7 @@ if(LONEJSON_BUILD_TESTS)
     add_executable(${target} tests/test_single_header_config_matrix.c)
     target_include_directories(${target} PRIVATE
       "${LONEJSON_SINGLE_HEADER_ALIAS_INCLUDE_DIR}")
-    add_dependencies(${target} package-single-header)
+    add_dependencies(${target} generate-single-header)
     if(ARGN)
       target_compile_definitions(${target} PRIVATE ${ARGN})
     endif()
@@ -1311,7 +1316,7 @@ if(LONEJSON_BUILD_TESTS)
     COMMAND ${CMAKE_COMMAND}
       -DLONEJSON_BINARY_DIR=${CMAKE_CURRENT_BINARY_DIR}
       -DLONEJSON_RELEASE_VERSION=${LONEJSON_RESOLVED_VERSION}
-      -DLONEJSON_SINGLE_HEADER_DIST_GZ=${LONEJSON_SINGLE_HEADER_DIST_GZ}
+      -DLONEJSON_SINGLE_HEADER_RELEASE_GZ=${LONEJSON_SINGLE_HEADER_RELEASE_GZ}
       -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/check_single_header_release_version.cmake)
 
   if(CMAKE_C_COMPILER_ID MATCHES "Clang|GNU")
@@ -1386,7 +1391,7 @@ if(LONEJSON_BUILD_EXAMPLES)
     add_executable("example_${example_name}" "examples/${example_name}.c")
     target_include_directories("example_${example_name}" PRIVATE
       "${LONEJSON_SINGLE_HEADER_ALIAS_INCLUDE_DIR}")
-    add_dependencies("example_${example_name}" package-single-header)
+    add_dependencies("example_${example_name}" generate-single-header)
     lonejson_configure_c_target("example_${example_name}")
     list(APPEND LONEJSON_STACK_USAGE_TARGETS "example_${example_name}")
   endforeach()
@@ -1431,7 +1436,7 @@ if(LONEJSON_BUILD_BENCHMARKS)
   target_compile_definitions(lonejson_bench PRIVATE
     LONEJSON_IMPLEMENTATION
     LONEJSON__OMIT_PROTOCOL_FRAMING_IMPL)
-  add_dependencies(lonejson_bench package-single-header)
+  add_dependencies(lonejson_bench generate-single-header)
   if(CMAKE_C_COMPILER_ID MATCHES "Clang|GNU")
     target_compile_options(lonejson_bench PRIVATE -Wno-long-long)
   endif()
@@ -1622,6 +1627,11 @@ if(LONEJSON_STACK_USAGE_TARGETS)
 endif()
 
 install(FILES include/lonejson.h DESTINATION include)
+install(FILES LICENSE README.md DESTINATION share/doc/liblonejson)
+install(DIRECTORY docs DESTINATION share/doc/liblonejson
+  FILES_MATCHING PATTERN "*.md")
+install(FILES examples/json_value_visitor_stream.c
+  DESTINATION share/doc/liblonejson/examples)
 install(TARGETS lonejson_shared
   LIBRARY DESTINATION lib
   RUNTIME DESTINATION bin
@@ -1638,6 +1648,7 @@ add_custom_target(package-archive
     -DLONEJSON_BINARY_DIR=${CMAKE_CURRENT_BINARY_DIR}
     -DLONEJSON_VERSION=${LONEJSON_RESOLVED_VERSION}
     -DLONEJSON_ABI_VERSION=${LONEJSON_ABI_VERSION}
+    -DLONEJSON_CPKT_ROOT=${LONEJSON_CPKT_ROOT}
     -DCMAKE_SIZEOF_VOID_P=${CMAKE_SIZEOF_VOID_P}
     -DLONEJSON_TARGET_ID=${LONEJSON_TARGET_ID}
     -DLONEJSON_PUBLIC_HEADER=${CMAKE_CURRENT_SOURCE_DIR}/include/lonejson.h
@@ -1708,18 +1719,16 @@ add_custom_command(
   OUTPUT
     ${LONEJSON_SINGLE_HEADER_BUILD}
     ${LONEJSON_SINGLE_HEADER_BUILD_ALIAS}
-    ${LONEJSON_SINGLE_HEADER_DIST_GZ}
+    ${LONEJSON_SINGLE_HEADER_RELEASE_GZ}
   COMMAND "${CMAKE_COMMAND}"
     -DLONEJSON_ROOT=${CMAKE_CURRENT_SOURCE_DIR}
-    -DLONEJSON_DIST_DIR=${LONEJSON_DIST_DIR}
-    -DLONEJSON_BINARY_DIR=${CMAKE_CURRENT_BINARY_DIR}
     -DLONEJSON_VERSION=${LONEJSON_RESOLVED_VERSION}
     -DLONEJSON_PUBLIC_HEADER=${CMAKE_CURRENT_SOURCE_DIR}/include/lonejson.h
     -DLONEJSON_INTERNAL_IMPL=${CMAKE_CURRENT_SOURCE_DIR}/src/lonejson_impl.h
     -DLONEJSON_SINGLE_HEADER_BUILD=${LONEJSON_SINGLE_HEADER_BUILD}
     -DLONEJSON_SINGLE_HEADER_BUILD_ALIAS=${LONEJSON_SINGLE_HEADER_BUILD_ALIAS}
-    -DLONEJSON_SINGLE_HEADER_DIST_GZ=${LONEJSON_SINGLE_HEADER_DIST_GZ}
-    -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/package_single_header.cmake
+    -DLONEJSON_SINGLE_HEADER_RELEASE_GZ=${LONEJSON_SINGLE_HEADER_RELEASE_GZ}
+    -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/generate_single_header.cmake
   DEPENDS
     ${CMAKE_CURRENT_SOURCE_DIR}/include/lonejson.h
     ${CMAKE_CURRENT_SOURCE_DIR}/src/lonejson_impl.h
@@ -1748,16 +1757,24 @@ add_custom_command(
     ${CMAKE_CURRENT_SOURCE_DIR}/src/impl/38_writer_api.h
     ${CMAKE_CURRENT_SOURCE_DIR}/src/impl/39_value_rewrite_api.h
     ${CMAKE_CURRENT_SOURCE_DIR}/src/impl/40_auth_api.h
-    ${CMAKE_CURRENT_SOURCE_DIR}/cmake/package_single_header.cmake
+    ${CMAKE_CURRENT_SOURCE_DIR}/cmake/generate_single_header.cmake
   VERBATIM
 )
 
+add_custom_target(generate-single-header
+  DEPENDS "${LONEJSON_SINGLE_HEADER_BUILD}" "${LONEJSON_SINGLE_HEADER_BUILD_ALIAS}"
+    "${LONEJSON_SINGLE_HEADER_RELEASE_GZ}")
+
 add_custom_target(package-single-header
-  DEPENDS
-    ${LONEJSON_SINGLE_HEADER_BUILD}
-    ${LONEJSON_SINGLE_HEADER_BUILD_ALIAS}
-    ${LONEJSON_SINGLE_HEADER_DIST_GZ}
+  COMMAND "${CMAKE_COMMAND}"
+    -DLONEJSON_ROOT=${CMAKE_CURRENT_SOURCE_DIR}
+    -DLONEJSON_DIST_DIR=${LONEJSON_DIST_DIR}
+    -DLONEJSON_VERSION=${LONEJSON_RESOLVED_VERSION}
+    -DLONEJSON_SINGLE_HEADER_RELEASE_GZ=${LONEJSON_SINGLE_HEADER_RELEASE_GZ}
+    -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/package_single_header.cmake
+  VERBATIM
 )
+add_dependencies(package-single-header generate-single-header)
 
 add_custom_target(package-checksums
   COMMAND "${CMAKE_COMMAND}"

@@ -54,4 +54,11 @@ TEST_IDENTITY_TAGS=v1.2.3 reject 'accepts no arguments' check extra
 printf retained >"$work/sentinel"
 TEST_IDENTITY_ROOT="$root" TEST_IDENTITY_DIRTY=' M source.c' TEST_IDENTITY_TAGS=v1.2.3 \
   reject 'commit or remove' make -s -C "$root" lifecycle-version-contract
+TEST_IDENTITY_ROOT="$root" TEST_IDENTITY_TAGS=v1.2.3 \
+  reject 'complete target inventory' make -s -C "$root" release \
+    DARWIN_RELEASE_SOURCE=osxcross+bootlin-host-mig RELEASE_BUILD_PRESETS=x86_64-linux-gnu-release
+for source in '' apple; do
+  TEST_IDENTITY_ROOT="$root" TEST_IDENTITY_TAGS=v1.2.3 \
+    reject 'requires local osxcross' make -s -C "$root" release DARWIN_RELEASE_SOURCE="$source"
+done
 [[ $(cat "$work/sentinel") == retained ]]

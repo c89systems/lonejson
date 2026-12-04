@@ -71,6 +71,7 @@ resolve_staged_include() {
 }
 
 require_manifest_entry src/lua/lonejson_lua_visitor_facade.inc.h
+require_manifest_entry examples/json_value_visitor_stream.c
 for doc in "$repo_root"/docs/*.md; do
   require_manifest_entry "docs/${doc##*/}"
 done

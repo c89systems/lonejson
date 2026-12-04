@@ -102,7 +102,7 @@ remove_path() {
     esac
     if [ -e "$target_path" ] || [ -L "$target_path" ]; then
         # Generated tool caches can contain read-only directories.
-        if [ "$target_path" = "$root_dir/build" ] && [ ! -L "$target_path" ] && [ -d "$target_path" ]; then
+        if [ ! -L "$target_path" ] && [ -d "$target_path" ]; then
             find -P "$target_path" -type d ! -perm -u+w -exec chmod u+w {} +
         fi
         rm -rf -- "$target_path"
@@ -110,7 +110,8 @@ remove_path() {
 }
 
 if [ "$mode" = "all" ]; then
-    if [ -f "$root_dir/build/devenv/devenv.yaml" ]; then
+    if [ ! -L "$root_dir/build" ] && [ ! -L "$root_dir/build/devenv" ] &&
+       [ ! -L "$root_dir/build/devenv/devenv.yaml" ] && [ -f "$root_dir/build/devenv/devenv.yaml" ]; then
         "$root_dir/scripts/devenv.sh" down
     fi
     remove_path "$root_dir/build"

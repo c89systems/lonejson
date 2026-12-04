@@ -31,7 +31,7 @@ export TEST_ROOT="$root" TEST_LOG="$work/dispatch.log"
 grep -F -- '--build --preset debug' "$TEST_LOG" >/dev/null
 : >"$TEST_LOG"
 (cd "$work" && PATH="$work/bin:$PATH" "$root/scripts/package.sh")
-printf '%s\n' release-matrix package-source package-checksums package-verify >"$work/expected"
+printf '%s\n' release-matrix-build package-source package-checksums package-verify >"$work/expected"
 cmp "$work/expected" "$TEST_LOG"
 : >"$TEST_LOG"
 if PATH="$work/bin:$PATH" TEST_FAIL_TARGET=package-source "$root/scripts/package.sh"; then

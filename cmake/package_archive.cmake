@@ -18,10 +18,15 @@ if(NOT LONEJSON_BUILD_WITH_OIDC)
     "package-archive requires LONEJSON_BUILD_WITH_OIDC=ON; binary releases "
     "must include the lonejson_oidc_* ABI")
 endif()
-
 include("${LONEJSON_ROOT}/cmake/lonejson_build_workspace.cmake")
 set(package_stage_root "${LONEJSON_BINARY_DIR}/package/archive")
 lonejson_require_build_workspace("${package_stage_root}")
+
+if(NOT LONEJSON_CPKT_ROOT)
+  message(FATAL_ERROR "package-archive requires LONEJSON_CPKT_ROOT for the pinned cpkt SDK")
+endif()
+include("${LONEJSON_ROOT}/cmake/cpkt_metadata.cmake")
+lonejson_require_cpkt_identity("${LONEJSON_CPKT_ROOT}" "${LONEJSON_TARGET_ID}")
 
 include("${LONEJSON_ROOT}/cmake/lonejson_target_tools.cmake")
 lonejson_discover_target_tools()
@@ -29,7 +34,6 @@ lonejson_discover_target_tools()
 set(archive_name "liblonejson-${LONEJSON_VERSION}-${LONEJSON_TARGET_ID}")
 set(package_root "${package_stage_root}/${archive_name}")
 file(REMOVE_RECURSE "${package_stage_root}")
-include("${LONEJSON_ROOT}/cmake/cpkt_metadata.cmake")
 lonejson_cpkt_sha256("${LONEJSON_TARGET_ID}" cpkt_sha256)
 set(cpkt_url
     "${LONEJSON_CPKT_BASE_URL_DEFAULT}/cpkt-${LONEJSON_CPKT_PINNED_VERSION}-${LONEJSON_TARGET_ID}.tar.gz")
@@ -89,11 +93,6 @@ if(DEFINED LONEJSON_SHARED_SONAME
     "${package_root}/lib/${LONEJSON_SHARED_SONAME}"
     SYMBOLIC)
 endif()
-
-file(COPY "${LONEJSON_ROOT}/LICENSE" DESTINATION "${package_root}/share/doc/liblonejson")
-file(COPY "${LONEJSON_ROOT}/README.md" DESTINATION "${package_root}/share/doc/liblonejson")
-file(COPY "${LONEJSON_ROOT}/docs" DESTINATION "${package_root}/share/doc/liblonejson"
-  FILES_MATCHING PATTERN "*.md")
 
 set(dependencies_file "${package_root}/share/lonejson/dependencies.json")
 set(dependency_entries "")
@@ -210,7 +209,7 @@ includedir=\${prefix}/include
 Name: lonejson-openssl
 Description: lonejson OpenSSL auth provider opt-in
 Version: ${LONEJSON_VERSION}
-Requires: lonejson-jwt openssl
+Requires: lonejson-jwt openssl >= 3.0
 Cflags: -DLONEJSON_WITH_OPENSSL
 ")
 
@@ -271,7 +270,7 @@ if(NOT TARGET lonejson::curl AND (\"curl\" IN_LIST lonejson_FIND_COMPONENTS OR T
 endif()
 
 if(\"openssl\" IN_LIST lonejson_FIND_COMPONENTS)
-  find_dependency(OpenSSL)
+  find_dependency(OpenSSL 3.0)
 endif()
 if(NOT TARGET lonejson::openssl AND (\"openssl\" IN_LIST lonejson_FIND_COMPONENTS OR TARGET OpenSSL::Crypto))
   add_library(lonejson::openssl INTERFACE IMPORTED)
@@ -305,18 +304,23 @@ write_basic_package_version_file("${cmake_version_file}"
 # Record the first released version of the current ABI. Until the floor for a
 # new ABI is recorded, versioned requests must start at the packaged version.
 set(abi_first_release "${LONEJSON_VERSION}")
-if(LONEJSON_ABI_VERSION STREQUAL "29")
+if(LONEJSON_ABI_VERSION STREQUAL "29" AND LONEJSON_VERSION VERSION_GREATER_EQUAL "0.49.0")
   set(abi_first_release "0.49.0")
 endif()
-file(APPEND "${cmake_version_file}"
-"
-if(PACKAGE_FIND_VERSION_COUNT GREATER 0 AND NOT PACKAGE_VERSION_UNSUITABLE)
-  # Match abbreviated exact requests such as 0.51 against 0.51.0.
-  if(NOT PACKAGE_FIND_VERSION_RANGE AND PACKAGE_FIND_VERSION VERSION_EQUAL PACKAGE_VERSION)
-    set(PACKAGE_VERSION_EXACT TRUE)
-  elseif(PACKAGE_FIND_VERSION VERSION_LESS \"${abi_first_release}\")
-    set(PACKAGE_VERSION_COMPATIBLE FALSE)
-  endif()
+file(READ "${cmake_version_file}" cmake_standard_version_check)
+file(WRITE "${cmake_version_file}"
+"if(PACKAGE_FIND_VERSION_COUNT GREATER 0 AND
+    PACKAGE_FIND_VERSION VERSION_LESS \"${abi_first_release}\")
+  set(PACKAGE_VERSION \"${LONEJSON_VERSION}\")
+  set(PACKAGE_VERSION_COMPATIBLE FALSE)
+  return()
+endif()
+
+${cmake_standard_version_check}
+# Match abbreviated exact requests such as 0.51 against 0.51.0.
+if(PACKAGE_FIND_VERSION_COUNT GREATER 0 AND NOT PACKAGE_VERSION_UNSUITABLE AND
+    NOT PACKAGE_FIND_VERSION_RANGE AND PACKAGE_FIND_VERSION VERSION_EQUAL PACKAGE_VERSION)
+  set(PACKAGE_VERSION_EXACT TRUE)
 endif()
 ")
 

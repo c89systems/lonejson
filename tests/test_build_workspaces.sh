@@ -50,13 +50,13 @@ for valid in "$fixture/build/owned-alias" "$fixture/build/root-alias/build/new/d
   [[ $(cat "$valid/README.md") == public ]]
   [[ $(cat "$fixture/build/sentinel") == retained ]]
 done
-for module in lonejson_build_workspace lonejson_dist_dir package_source package_archive package_darwin_smoke_bundle package_single_header; do
+for module in lonejson_build_workspace lonejson_dist_dir package_source package_archive package_darwin_smoke_bundle generate_single_header package_single_header; do
   cp "$root/cmake/$module.cmake" "$fixture/cmake/"
 done
 printf retained >"$escaped/source/sentinel"
 ln -s "$escaped" "$fixture/build/packaging"
 ln -s "$escaped" "$fixture/build/escaped"
-for module in package_source package_archive package_darwin_smoke_bundle package_single_header; do
+for module in package_source package_archive package_darwin_smoke_bundle generate_single_header package_single_header; do
   if cmake -DLONEJSON_ROOT="$fixture" -DLONEJSON_VERSION=0.0.0 \
       -DLONEJSON_BINARY_DIR="$fixture/build/escaped" \
       -DLONEJSON_TARGET_ID=arm64-apple-darwin \
@@ -64,7 +64,7 @@ for module in package_source package_archive package_darwin_smoke_bundle package
       -DLONEJSON_INTERNAL_IMPL="$root/src/lonejson_impl.h" \
       -DLONEJSON_SINGLE_HEADER_BUILD="$fixture/build/escaped/include/header.h" \
       -DLONEJSON_SINGLE_HEADER_BUILD_ALIAS="$fixture/build/escaped/alias/header.h" \
-      -DLONEJSON_SINGLE_HEADER_DIST_GZ="$fixture/dist/header.h.gz" \
+      -DLONEJSON_SINGLE_HEADER_RELEASE_GZ="$fixture/build/escaped/header.h.gz" \
       -DLONEJSON_BUILD_WITH_CURL=ON -DLONEJSON_BUILD_WITH_OPENSSL=ON \
       -DLONEJSON_BUILD_WITH_JWT=ON -DLONEJSON_BUILD_WITH_OIDC=ON \
       -P "$fixture/cmake/$module.cmake" >"$workspace/$module.log" 2>&1; then

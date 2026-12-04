@@ -16,14 +16,17 @@ FUZZ_PRESET := fuzz
 TIME_STEP := ./scripts/time_step.sh
 LONEJSON_HAVE_TSAN ?=
 LONEJSON_E2E_SERVICES_READY ?= 0
-RELEASE_BUILD_PRESETS := \
+LINUX_RELEASE_BUILD_PRESETS := \
 	x86_64-linux-gnu-release \
 	x86_64-linux-musl-release \
 	aarch64-linux-gnu-release \
 	aarch64-linux-musl-release \
 	armhf-linux-gnu-release \
-	armhf-linux-musl-release \
-	$(shell if ./scripts/osxcross_available.sh >/dev/null 2>&1; then printf '%s' arm64-apple-darwin-release; fi)
+	armhf-linux-musl-release
+DARWIN_RELEASE_PRESET := arm64-apple-darwin-release
+DARWIN_RELEASE_SOURCE := $(shell ./scripts/osxcross_available.sh 2>/dev/null | sed -n 's/^source=//p')
+FINAL_RELEASE_BUILD_PRESETS := $(LINUX_RELEASE_BUILD_PRESETS) $(DARWIN_RELEASE_PRESET)
+RELEASE_BUILD_PRESETS ?= $(LINUX_RELEASE_BUILD_PRESETS) $(if $(DARWIN_RELEASE_SOURCE),$(DARWIN_RELEASE_PRESET))
 empty :=
 space := $(empty) $(empty)
 export LONEJSON_RELEASE_TARGETS := $(subst $(space),;,$(patsubst %-release,%,$(strip $(RELEASE_BUILD_PRESETS))))
@@ -58,7 +61,6 @@ endif
 endif
 DIST_DIR := $(CURDIR)/dist
 RELEASE_SOURCE_TARBALL := $(DIST_DIR)/lonejson-$(RELEASE_VERSION).tar.gz
-RELEASE_HEADER_GZ := $(DIST_DIR)/lonejson-$(RELEASE_VERSION).h.gz
 RELEASE_ROCKSPEC := $(DIST_DIR)/lonejson-$(RELEASE_VERSION)-1.rockspec
 RELEASE_PACK_DIR := $(CURDIR)/build/packaging/lua
 RELEASE_PACK_STAGE_DIR := $(RELEASE_PACK_DIR)/lonejson-$(RELEASE_VERSION)
@@ -84,6 +86,7 @@ LUA_ROCK_BUILD_BYPRODUCTS := \
 LUA_ROCK_SOURCES := \
 	README.md \
 	$(wildcard docs/*.md) \
+	examples/json_value_visitor_stream.c \
 	lonejson.rockspec.in \
 	scripts/build_lua_rock.sh \
 	scripts/cpkt-toolchains.sh \
@@ -148,6 +151,9 @@ SLICE_CTEST_INCLUDE := ^lonejson_(tests|value_visitor_stream_tests|map_cache_no_
 	prerelease-hardening \
 	release-pipeline \
 	release-matrix \
+	release-matrix-build \
+	package-binary-checksums \
+	package-version-check \
 	release \
 	print-release-version \
 	lua-rock \
@@ -247,9 +253,12 @@ help:
 		'make prerelease             Run the deterministic release pipeline without cleaning generated state first.' \
 		'make prerelease-live        Report that no live external-provider release checks are defined.' \
 		'make prerelease-hardening   Run prerelease, then the full C and Lua benchmark gates.' \
-		'make release-pipeline       Internal shared release proof used by prerelease and release.' \
+		'make release-pipeline       Internal native proof used by prerelease and release.' \
 		'make release-matrix         Build host release tests, then package, checksum, and verify every release target without cleaning first.' \
-		'make release                Clean generated state, then run the same pipeline as prerelease.' \
+		'make release-matrix-build   Internal binary producer shared by rehearsal and final release.' \
+		'make package-binary-checksums Write the binary rehearsal manifest under build/.' \
+		'make package-version-check Check that a package version can be written from this checkout.' \
+		'make release                Clean generated state, run release checks, and verify the complete artifact set.' \
 		'make print-release-version  Print the exact version used by package and release targets.' \
 		'make release-source-smoke   Unpack the source release tarball into a temp tree, then run host C/Lua tests and Lua artifact packaging there.' \
 		'make release-darwin-smoke-bundle Build the Darwin smoke ZIP with example and link-smoke binaries.' \
@@ -365,14 +374,14 @@ $(DIST_DIR):
 $(RELEASE_PACK_DIR):
 	mkdir -p "$(RELEASE_PACK_DIR)"
 
-$(RELEASE_PACK_STAGE_DIR): Makefile $(LUA_ROCK_SOURCES) | $(RELEASE_PACK_DIR)
+$(RELEASE_PACK_STAGE_DIR): Makefile $(LUA_ROCK_SOURCES) docs src/lua src/impl | package-version-check $(RELEASE_PACK_DIR)
 	./scripts/stage_lua_rock_sources.sh "$(CURDIR)" "$(RELEASE_PACK_STAGE_DIR)" "$(RELEASE_VERSION)"
 
-$(RELEASE_LUA_SOURCE_TARBALL): $(RELEASE_PACK_STAGE_DIR) scripts/archive_release_tree.sh | $(DIST_DIR)
+$(RELEASE_LUA_SOURCE_TARBALL): $(RELEASE_PACK_STAGE_DIR) scripts/archive_release_tree.sh | package-version-check $(DIST_DIR)
 	./scripts/archive_release_tree.sh "$(RELEASE_PACK_STAGE_DIR)" "$(RELEASE_PACK_DIR)/lonejson-lua-$(RELEASE_VERSION).tar.gz"
 	mv "$(RELEASE_PACK_DIR)/lonejson-lua-$(RELEASE_VERSION).tar.gz" "$(RELEASE_LUA_SOURCE_TARBALL)"
 
-$(RELEASE_ROCKSPEC): Makefile lonejson.rockspec.in scripts/render_release_rockspec.sh | $(DIST_DIR)
+$(RELEASE_ROCKSPEC): Makefile lonejson.rockspec.in scripts/render_release_rockspec.sh | package-version-check $(DIST_DIR)
 	lib_ext="$$($(LUAROCKS) config variables.LIB_EXTENSION)"; ./scripts/render_release_rockspec.sh "$(RELEASE_VERSION)" "$(RELEASE_ROCKSPEC)" "$(RELEASE_LUA_SOURCE_URL)" "" "$$lib_ext" "lonejson-$(RELEASE_VERSION)"
 
 $(RELEASE_ROCK): $(RELEASE_LUA_SOURCE_TARBALL) $(RELEASE_ROCKSPEC) scripts/package_lua_src_rock.sh
@@ -427,6 +436,10 @@ verify-release-privacy: package-verify
 
 lifecycle-version-contract:
 	bash ./scripts/check_release_identity.sh
+	@test "$(DARWIN_RELEASE_SOURCE)" = osxcross+bootlin-host-mig || \
+		{ printf '%s\n' 'Final release requires local osxcross for the Darwin artifacts.' >&2; exit 1; }
+	@test "$(sort $(subst ;, ,$(LONEJSON_RELEASE_TARGETS)))" = "$(sort $(FINAL_RELEASE_BUILD_PRESETS:-release=))" || \
+		{ printf '%s\n' 'Final release requires the complete target inventory.' >&2; exit 1; }
 
 release-baseline-check:
 	@for baseline in "$(PERF_BASELINE)" "$(LUA_PERF_BASELINE)"; do \
@@ -438,8 +451,6 @@ release-baseline-check:
 	@cmake "-DPOLICY_HEADER=$(CURDIR)/bench/lonejson_measure.h" "-DC_BASELINE=$(PERF_BASELINE)" \
 		"-DLUA_BASELINE=$(LUA_PERF_BASELINE)" -P "$(CURDIR)/cmake/check_benchmark_baselines.cmake"
 
-prerelease: release-pipeline
-
 prerelease-live:
 	@printf '%s\n' 'No live prerelease checks are defined; use make prerelease for local proof.' >&2; exit 1
 
@@ -447,6 +458,7 @@ prerelease-hardening: prerelease
 	+$(TIME_STEP) hardening/bench-check $(MAKE) bench-check
 
 release-pipeline:
+	+$(TIME_STEP) prerelease/deps-host $(MAKE) deps-host
 	+$(TIME_STEP) prerelease/format $(MAKE) format-check
 	+$(TIME_STEP) prerelease/test $(MAKE) test
 	+$(TIME_STEP) prerelease/asan $(MAKE) asan
@@ -454,20 +466,34 @@ release-pipeline:
 	+$(TIME_STEP) prerelease/valgrind $(MAKE) valgrind
 	+$(TIME_STEP) prerelease/test-e2e $(MAKE) test-e2e
 	+$(TIME_STEP) prerelease/fuzz-smoke $(MAKE) fuzz-smoke
-	# The matrix owns host release and cross-target tests, once per configuration.
+
+prerelease: release-pipeline
 	+$(TIME_STEP) prerelease/release-matrix $(MAKE) release-matrix
 
 release-matrix:
+	+$(MAKE) release-matrix-build
+	+$(TIME_STEP) matrix/checksums $(MAKE) package-binary-checksums
+	+$(TIME_STEP) matrix/verify $(MAKE) package-verify-binary
+
+release-matrix-build: package-version-check
 	./scripts/run_release_matrix.sh
+
+package-version-check:
+	@test ! -L "$(DIST_DIR)" || { printf '%s\n' 'Refusing a symlinked artifact directory.' >&2; exit 1; }
+	@./scripts/release_version.sh --check-package "$(RELEASE_VERSION)"
+
+package-binary-checksums:
+	cmake --build --preset $(HOST_PRESET) --target package-binary-checksums
 
 release:
 	+$(TIME_STEP) release/version-contract $(MAKE) lifecycle-version-contract
 	+$(TIME_STEP) release/baselines $(MAKE) release-baseline-check
 	+$(TIME_STEP) release/clean $(MAKE) clean
 	+$(TIME_STEP) release/pipeline $(MAKE) release-pipeline
+	+$(TIME_STEP) release/matrix $(MAKE) release-matrix-build RELEASE_BUILD_PRESETS="$(FINAL_RELEASE_BUILD_PRESETS)"
 	+$(TIME_STEP) release/source-smoke $(MAKE) package-source-smoke
-	+$(TIME_STEP) release/package-checksums $(MAKE) package-checksums
-	+$(TIME_STEP) release/package-verify $(MAKE) package-verify
+	+$(TIME_STEP) release/package-checksums $(MAKE) package-checksums RELEASE_BUILD_PRESETS="$(FINAL_RELEASE_BUILD_PRESETS)"
+	+$(TIME_STEP) release/package-verify $(MAKE) package-verify RELEASE_BUILD_PRESETS="$(FINAL_RELEASE_BUILD_PRESETS)"
 
 print-release-version:
 	@printf '%s\n' "$(RELEASE_VERSION)"

@@ -42,15 +42,62 @@ grep -F 'not checksum-listed' "$tmp_dir/unlisted" >/dev/null
 
 dist_dir="$tmp_dir/source-dist/dist"
 source_root="$tmp_dir/source-dist/lonejson-1.2.3/cmake"
-mkdir -p "$dist_dir" "$source_root"
+mkdir -p "$dist_dir" "$source_root" "$source_root/../docs" "$source_root/../examples"
 printf '%s\n' 'set(LONEJSON_TOOLCHAIN_DIR "/toolchains/")' \
   >"$source_root/fetch_cpkt.cmake"
+printf '%s\n' '[Website](https://example.invalid/) [Guide](<docs/guide.md> "Guide title")' \
+  >"$source_root/../README.md"
+printf '%s\n' '[Encoded path](docs/my%20guide.md) [Parentheses](docs/guide(v2).md)' \
+  >>"$source_root/../README.md"
+printf '%s\n' '[Escaped parentheses](docs/guide\(v2\).md)' \
+  'Literal example: `[Guide](docs/sample(v2).md)`' >>"$source_root/../README.md"
+touch "$source_root/../docs/my guide.md" "$source_root/../docs/guide(v2).md"
+printf '%s\n' '[README](../README.md#overview) [Example](../examples/sample.c)' \
+  >"$source_root/../docs/guide.md"
+printf '%s\n' 'int main(void) { return 0; }' >"$source_root/../examples/sample.c"
 tar -czf "$dist_dir/lonejson-1.2.3.tar.gz" \
   -C "$tmp_dir/source-dist" lonejson-1.2.3
 write_checksums "$dist_dir" "$dist_dir/lonejson-1.2.3-CHECKSUMS" \
   lonejson-1.2.3.tar.gz
 "$repo_root/scripts/verify_release_artifacts.sh" \
   "$repo_root" "$dist_dir/lonejson-1.2.3-CHECKSUMS" >/dev/null
+rm "$source_root/../examples/sample.c"
+tar -czf "$dist_dir/lonejson-1.2.3.tar.gz" \
+  -C "$tmp_dir/source-dist" lonejson-1.2.3
+write_checksums "$dist_dir" "$dist_dir/lonejson-1.2.3-CHECKSUMS" \
+  lonejson-1.2.3.tar.gz
+if "$repo_root/scripts/verify_release_artifacts.sh" \
+    "$repo_root" "$dist_dir/lonejson-1.2.3-CHECKSUMS" >"$tmp_dir/bad-doc-link" 2>&1; then
+  printf 'expected missing documentation link target to fail release verification\n' >&2
+  exit 1
+fi
+grep -F 'missing documentation link target: ../examples/sample.c' "$tmp_dir/bad-doc-link" >/dev/null
+for link in docs/missing.md 'docs/guide>draft.md' 'docs/missing(v2).md' 'docs/guide.md%0A'; do
+  printf '[Guide](%s "Guide title")\n' "$link" >"$source_root/../README.md"
+  tar -czf "$dist_dir/lonejson-1.2.3.tar.gz" -C "$tmp_dir/source-dist" lonejson-1.2.3
+  write_checksums "$dist_dir" "$dist_dir/lonejson-1.2.3-CHECKSUMS" lonejson-1.2.3.tar.gz
+  if "$repo_root/scripts/verify_release_artifacts.sh" \
+      "$repo_root" "$dist_dir/lonejson-1.2.3-CHECKSUMS" >"$tmp_dir/titled-doc-link" 2>&1; then
+    printf 'release verification accepted a broken link with a title\n' >&2; exit 1
+  fi
+  grep -F "missing documentation link target: $link" "$tmp_dir/titled-doc-link" >/dev/null
+done
+
+touch "$tmp_dir/outside.md"
+for link in "../../../../${tmp_dir##*/}/outside.md" \
+    "%2E%2E/../../../${tmp_dir##*/}/outside.md" escaped.md; do
+  ln -sf "$tmp_dir/outside.md" "$source_root/../escaped.md"
+  printf '[Outside](%s)\n' "$link" >"$source_root/../README.md"
+  tar -czf "$dist_dir/lonejson-1.2.3.tar.gz" \
+    -C "$tmp_dir/source-dist" lonejson-1.2.3
+  write_checksums "$dist_dir" "$dist_dir/lonejson-1.2.3-CHECKSUMS" \
+    lonejson-1.2.3.tar.gz
+  if "$repo_root/scripts/verify_release_artifacts.sh" \
+      "$repo_root" "$dist_dir/lonejson-1.2.3-CHECKSUMS" >"$tmp_dir/outside-doc-link" 2>&1; then
+    printf 'release verification accepted an out-of-payload documentation link\n' >&2; exit 1
+  fi
+  grep -F "documentation link leaves payload: $link" "$tmp_dir/outside-doc-link" >/dev/null
+done
 
 dist_dir="$tmp_dir/bad-sanitizer-dist/dist"
 mkdir -p "$dist_dir"

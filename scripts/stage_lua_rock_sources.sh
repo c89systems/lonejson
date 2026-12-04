@@ -15,6 +15,7 @@ release_version=$3
 static_files=(
   LICENSE
   README.md
+  examples/json_value_visitor_stream.c
   lonejson.rockspec.in
   scripts/build_lua_rock.sh
   scripts/cpkt-toolchains.sh

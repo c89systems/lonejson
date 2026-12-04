@@ -62,4 +62,15 @@ jobs:
         run: make test
 
       - name: Build and test native Release with curl and auth
-        run: make test-host-curl
+        run: |
+          cmake --preset arm64-apple-darwin-release
+          cmake --build --preset arm64-apple-darwin-release
+          ctest --preset arm64-apple-darwin-release
+
+      - name: Check native SDK consumers before and after relocation
+        run: |
+          cmake --build --preset package-archive-arm64-apple-darwin
+          version=$(make -s print-release-version)
+          manifest=build/arm64-apple-darwin-release/native-sdk-CHECKSUMS
+          (cd dist && sha256sum "liblonejson-$version-arm64-apple-darwin.tar.gz") > "$manifest"
+          ./scripts/verify_release_archives.sh "$PWD" "$manifest" "$PWD/build" "$PWD/dist"

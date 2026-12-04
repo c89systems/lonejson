@@ -1,5 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
+
+# The fixture tests default discovery and an explicit selection separately.
+unset RELEASE_BUILD_PRESETS MAKEFLAGS GNUMAKEFLAGS
+
 repo_root=${1:?repository root required}
 mkdir -p "$repo_root/build"
 work=$(mktemp -d "$repo_root/build/selected-release.XXXXXX")

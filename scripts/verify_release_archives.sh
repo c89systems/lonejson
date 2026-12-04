@@ -96,6 +96,10 @@ target_raw_link_flags() {
   local target_id=$1
   case "$target_id" in
     arm64-apple-darwin)
+      if [[ "$(uname -s)" == Darwin ]]; then
+        printf '%s\n' '-Wl,-fatal_warnings'
+        return
+      fi
       if [[ -z "${LINKER:-}" ]]; then
         printf 'missing target linker for %s\n' "$target_id" >&2
         exit 1
@@ -105,6 +109,45 @@ target_raw_link_flags() {
       ;;
     *) printf '%s\n' "-Wl,--fatal-warnings" ;;
   esac
+}
+
+run_archive_consumers() {
+  local target_id=$1 preset=$2 runtime_dirs=$3
+  shift 3
+  local consumer emulator_list
+  local -a emulator
+
+  case "$target_id:$(uname -s)" in
+    arm64-apple-darwin:Darwin)
+      for consumer in "$@"; do DYLD_LIBRARY_PATH="$runtime_dirs" "$consumer"; done
+      ;;
+    arm64-apple-darwin:*)
+      printf 'Built relocated consumers for %s; execution requires native macOS.\n' "$target_id"
+      return
+      ;;
+    *-linux-*:*)
+      if [[ ! -f "$build_root/$preset/CMakeCache.txt" ]]; then
+        printf 'Built relocated consumers for %s; execution requires its configured build tree.\n' "$target_id"
+        return
+      fi
+      if [[ "$target_id" == x86_64-linux-gnu ]]; then
+        for consumer in "$@"; do
+          "$repo_root/tests/test_bootlin_runtime.sh" "$build_root/$preset" "$consumer" --run
+        done
+      else
+        emulator_list=$(target_cache_value "$preset" CMAKE_CROSSCOMPILING_EMULATOR)
+        if [[ -z "$emulator_list" ]]; then
+          printf 'Missing configured QEMU runner for relocated %s consumers.\n' "$target_id" >&2
+          exit 1
+        fi
+        IFS=';' read -r -a emulator <<<"$emulator_list"
+        for consumer in "$@"; do
+          "${emulator[@]}" -E "LD_LIBRARY_PATH=$runtime_dirs" "$consumer"
+        done
+      fi
+      ;;
+  esac
+  printf 'Executed %s SDK consumers for %s.\n' "$#" "$target_id"
 }
 
 target_development_runtime_flags() {
@@ -304,8 +347,9 @@ require_archive_contract() {
   local archive=$1
   local target_id=$2
   local preset=$3
-  local tmp_dir package_root shared_lib dynamic_metadata rpath_paths dependency_manifest
-  local forbidden_metadata_pattern
+  local package_root=$4
+  local shared_lib dynamic_metadata rpath_paths dependency_manifest
+  local forbidden_metadata_pattern system feature static_lib
 
   load_target_tools "$preset" "$target_id"
 
@@ -339,7 +383,9 @@ require_archive_contract() {
       "share/doc/liblonejson/LICENSE" | \
       "share/doc/liblonejson/README.md" | \
       "share/doc/liblonejson/docs/" | \
-      "share/doc/liblonejson/docs/"*".md")
+      "share/doc/liblonejson/docs/"*".md" | \
+      "share/doc/liblonejson/examples/" | \
+      "share/doc/liblonejson/examples/json_value_visitor_stream.c")
         ;;
       *)
         printf 'unexpected file in release archive %s: %s\n' "$archive" "$entry_without_root" >&2
@@ -347,10 +393,6 @@ require_archive_contract() {
         ;;
     esac
   done
-
-  tmp_dir="$(mktemp -d "$workspace_root/build/verify_release_archives.XXXXXX")"
-  owned_workspaces+=("$tmp_dir")
-  package_root="$(extract_archive "$archive" "$tmp_dir")"
 
   require_no_bootlin_toolchain_paths "$archive" "$package_root"
 
@@ -389,6 +431,7 @@ require_archive_contract() {
     exit 1
   fi
   require_file "$package_root/share/doc/liblonejson/LICENSE"
+  require_file "$package_root/share/doc/liblonejson/README.md"
   if [[ ! -s "$package_root/share/doc/liblonejson/LICENSE" ]]; then
     printf 'missing project license text in %s\n' "$archive" >&2
     exit 1
@@ -456,14 +499,20 @@ require_archive_contract() {
   bash "$repo_root/scripts/check_library_exports.sh" "$NM" "$system" "$shared_lib" \
     "$repo_root/cmake/lonejson.exports"
   bash "$repo_root/scripts/check_private_link.sh" "$CC" "$system" "$shared_lib" "$TARGET_CFLAGS"
-  rm -rf "$tmp_dir"
+  static_lib="$package_root/lib/liblonejson.a"
+  require_file "$static_lib"
+  for feature in curl jwt; do
+    "$repo_root/scripts/check_${feature}_abi_symbols.sh" \
+      "$repo_root" "$build_root/$preset" "$target_id" "$shared_lib" "$static_lib" "$archive"
+  done
 }
 
 require_archive_consumer_metadata() {
-  local archive=$1
-  local target_id=$2
-  local preset=$3
-  local tmp_dir package_root consumer_source pkg_config_flags raw_compile_flags
+  local target_id=$1
+  local preset=$2
+  local tmp_dir=$3
+  local package_root=$4
+  local consumer_source pkg_config_flags raw_compile_flags
   local pkg_config_static_flags raw_link_flags runtime_link_flags cmake_source_dir cmake_build_dir
   local adapter_source adapter_cmake_source_dir adapter_cmake_build_dir
   local adapter_pkg_config_flags adapter_c89_flags cmake_prefix_path pkg_config_path
@@ -472,9 +521,6 @@ require_archive_consumer_metadata() {
 
   load_target_tools "$preset" "$target_id"
 
-  tmp_dir="$(mktemp -d "$workspace_root/build/verify_release_archives.XXXXXX")"
-  owned_workspaces+=("$tmp_dir")
-  package_root="$(extract_archive "$archive" "$tmp_dir")"
   pkg_config_path="$(target_pkg_config_path "$package_root" "$preset")"
   cmake_prefix_path="$(target_cmake_prefix_path "$package_root" "$preset")"
   adapter_dependency_root="$(target_dependency_root "$preset")"
@@ -565,18 +611,12 @@ EOF
   fi
   run_with_target_path "$target_id" cmake "${cmake_args[@]}"
   run_with_target_path "$target_id" cmake --build "$cmake_build_dir"
-  if [[ "$target_id" == x86_64-linux-gnu &&
-        -f "$build_root/$preset/CMakeCache.txt" ]]; then
-    "$repo_root/tests/test_bootlin_runtime.sh" \
-      "$build_root/$preset" "$cmake_build_dir/lonejson_archive_consumer_shared" --run
-    "$repo_root/tests/test_bootlin_runtime.sh" \
-      "$build_root/$preset" "$cmake_build_dir/lonejson_archive_consumer_static" --run
-    "$tmp_dir/pkg-config-consumer"
-    "$tmp_dir/pkg-config-static-consumer"
-  fi
+  run_archive_consumers "$target_id" "$preset" "$package_root/lib" \
+    "$cmake_build_dir/lonejson_archive_consumer_shared" \
+    "$cmake_build_dir/lonejson_archive_consumer_static" \
+    "$tmp_dir/pkg-config-consumer" "$tmp_dir/pkg-config-static-consumer"
 
   if [[ -z "$adapter_dependency_root" ]]; then
-    rm -rf "$tmp_dir"
     return
   fi
 
@@ -677,86 +717,8 @@ EOF
   fi
   run_with_target_path "$target_id" cmake "${cmake_args[@]}"
   run_with_target_path "$target_id" cmake --build "$adapter_cmake_build_dir"
-  if [[ "$target_id" == x86_64-linux-gnu &&
-        -f "$build_root/$preset/CMakeCache.txt" ]]; then
-    "$repo_root/tests/test_bootlin_runtime.sh" \
-      "$build_root/$preset" "$adapter_cmake_build_dir/lonejson_archive_adapter_consumer" --run
-    "$tmp_dir/pkg-config-adapter-consumer"
-  fi
-
-  rm -rf "$tmp_dir"
-}
-
-require_curl_symbol() {
-  local archive=$1
-  local target_id=$2
-  local preset=$3
-  local tmp_dir package_root shared_lib static_lib
-
-  tmp_dir="$(mktemp -d "$workspace_root/build/verify_release_archives.XXXXXX")"
-  owned_workspaces+=("$tmp_dir")
-  package_root="$(extract_archive "$archive" "$tmp_dir")"
-
-  if [[ "${target_id#*apple-darwin}" != "$target_id" ]]; then
-    shared_lib="$(find "$package_root/lib" -maxdepth 1 -type f -name 'liblonejson*.dylib' | sort | head -n 1)"
-  else
-    shared_lib="$(find "$package_root/lib" -maxdepth 1 -type f -name 'liblonejson.so*' ! -type l | sort | head -n 1)"
-  fi
-  if [[ -z "$shared_lib" ]]; then
-    printf 'missing packaged shared library in %s\n' "$archive" >&2
-    exit 1
-  fi
-  static_lib="$(find "$package_root/lib" -maxdepth 1 -type f -name 'liblonejson.a' | sort | head -n 1)"
-  if [[ -z "$static_lib" ]]; then
-    printf 'missing packaged static library in %s\n' "$archive" >&2
-    exit 1
-  fi
-
-  "$repo_root/scripts/check_curl_abi_symbols.sh" \
-    "$repo_root" \
-    "$build_root/$preset" \
-    "$target_id" \
-    "$shared_lib" \
-    "$static_lib" \
-    "$archive"
-
-  rm -rf "$tmp_dir"
-}
-
-require_jwt_symbol() {
-  local archive=$1
-  local target_id=$2
-  local preset=$3
-  local tmp_dir package_root shared_lib static_lib
-
-  tmp_dir="$(mktemp -d "$workspace_root/build/verify_release_archives.XXXXXX")"
-  owned_workspaces+=("$tmp_dir")
-  package_root="$(extract_archive "$archive" "$tmp_dir")"
-
-  if [[ "${target_id#*apple-darwin}" != "$target_id" ]]; then
-    shared_lib="$(find "$package_root/lib" -maxdepth 1 -type f -name 'liblonejson*.dylib' | sort | head -n 1)"
-  else
-    shared_lib="$(find "$package_root/lib" -maxdepth 1 -type f -name 'liblonejson.so*' ! -type l | sort | head -n 1)"
-  fi
-  if [[ -z "$shared_lib" ]]; then
-    printf 'missing packaged shared library in %s\n' "$archive" >&2
-    exit 1
-  fi
-  static_lib="$(find "$package_root/lib" -maxdepth 1 -type f -name 'liblonejson.a' | sort | head -n 1)"
-  if [[ -z "$static_lib" ]]; then
-    printf 'missing packaged static library in %s\n' "$archive" >&2
-    exit 1
-  fi
-
-  "$repo_root/scripts/check_jwt_abi_symbols.sh" \
-    "$repo_root" \
-    "$build_root/$preset" \
-    "$target_id" \
-    "$shared_lib" \
-    "$static_lib" \
-    "$archive"
-
-  rm -rf "$tmp_dir"
+  run_archive_consumers "$target_id" "$preset" "$package_root/lib:$adapter_dependency_root/lib" \
+    "$adapter_cmake_build_dir/lonejson_archive_adapter_consumer" "$tmp_dir/pkg-config-adapter-consumer"
 }
 
 require_command cmake
@@ -773,10 +735,24 @@ while read -r _hash artifact; do
     exit 1
   fi
   preset="$(target_preset "$target_id")"
-  require_archive_contract "$archive" "$target_id" "$preset"
-  require_curl_symbol "$archive" "$target_id" "$preset"
-  require_jwt_symbol "$archive" "$target_id" "$preset"
-  require_archive_consumer_metadata "$archive" "$target_id" "$preset"
+  tmp_dir="$(mktemp -d "$workspace_root/build/verify_release_archives.XXXXXX")"
+  owned_workspaces+=("$tmp_dir")
+  package_root="$(extract_archive "$archive" "$tmp_dir")"
+  require_archive_contract "$archive" "$target_id" "$preset" "$package_root"
+  native_darwin=0
+  if [[ "$target_id" == arm64-apple-darwin && "$(uname -s)" == Darwin ]]; then
+    native_darwin=1
+    printf 'Checking native SDK consumers before relocation.\n'
+    mkdir "$tmp_dir/original-consumers"
+    require_archive_consumer_metadata "$target_id" "$preset" "$tmp_dir/original-consumers" "$package_root"
+  fi
+  mv "$package_root" "$tmp_dir/relocated-sdk"
+  if [[ "$native_darwin" == 1 ]]; then
+    printf 'Checking the native SDK and consumers after relocation.\n'
+    require_archive_contract "$archive" "$target_id" "$preset" "$tmp_dir/relocated-sdk"
+  fi
+  require_archive_consumer_metadata "$target_id" "$preset" "$tmp_dir" "$tmp_dir/relocated-sdk"
+  rm -rf -- "$tmp_dir"
   verified=$((verified + 1))
 done <"$checksums"
 

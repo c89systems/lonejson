@@ -10,6 +10,23 @@ if [ -n "$git_top" ]; then
     git_top="$(CDPATH= cd -- "$git_top" && pwd)"
 fi
 
+if [[ ${1:-} == --check-package ]]; then
+    if [[ $# -ne 2 || ! $2 =~ ^[0-9]+[.][0-9]+[.][0-9]+$ ]]; then
+        printf 'usage: %s --check-package X.Y.Z\n' "$0" >&2
+        exit 1
+    fi
+    if [[ "$git_top" == "$root_dir" ]] &&
+        tagged=$(git -C "$root_dir" rev-parse --verify --quiet "refs/tags/v$2"); then
+        head=$(git -C "$root_dir" rev-parse HEAD)
+        dirty=$(git -C "$root_dir" status --porcelain --untracked-files=normal)
+        if [[ "$tagged" != "$head" || -n "$dirty" ]]; then
+            printf 'cannot package v%s without its clean tagged source; commit candidate changes or select an unused candidate version\n' "$2" >&2
+            exit 1
+        fi
+    fi
+    exit 0
+fi
+
 if [ "$git_top" = "$root_dir" ]; then
     exact_tags="$(git -C "$root_dir" tag --points-at HEAD --sort=-version:refname)"
     release_version=

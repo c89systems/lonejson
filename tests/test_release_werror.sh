@@ -17,9 +17,12 @@ build_dir="$tmp_dir/build"
 build_type=${4:-Release}
 fake_lua_root="$tmp_dir/cpkt"
 
-mkdir -p "$fake_lua_root/include" "$fake_lua_root/lib"
+mkdir -p "$fake_lua_root/include" "$fake_lua_root/lib" "$fake_lua_root/share/cpkt/packages"
 : >"$fake_lua_root/include/lua.h"
 : >"$fake_lua_root/lib/liblua.so"
+target_id=$("$repo_root/scripts/detect_native_target.sh")
+printf '{"group":"core","release_version":"0.8.0","target_id":"%s"}\n' "$target_id" \
+  >"$fake_lua_root/share/cpkt/packages/core.json"
 
 "$cmake_bin" -S "$repo_root" -B "$build_dir" \
   -G "$generator" \

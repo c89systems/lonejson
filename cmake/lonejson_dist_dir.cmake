@@ -14,6 +14,10 @@ endif()
 get_filename_component(LONEJSON_DIST_DIR "${LONEJSON_DIST_DIR}" ABSOLUTE)
 
 function(lonejson_prepare_dist_dir)
+  if(EXISTS "${LONEJSON_ROOT}/scripts/release_version.sh")
+    execute_process(COMMAND "${LONEJSON_ROOT}/scripts/release_version.sh"
+      --check-package "${LONEJSON_VERSION}" COMMAND_ERROR_IS_FATAL ANY)
+  endif()
   set(_lonejson_default_dist "${LONEJSON_ROOT}/dist")
   if(LONEJSON_DIST_DIR STREQUAL _lonejson_default_dist)
     if(IS_SYMLINK "${LONEJSON_DIST_DIR}")
@@ -42,16 +46,19 @@ function(lonejson_prepare_dist_dir)
     "lonejson lifecycle artifact directory\n")
 endfunction()
 
-# Publish only the completed artifact. Copying supports custom destinations on
-# another filesystem while all intermediate files remain under build/.
-function(lonejson_publish_artifact staged destination)
+# Copy completed artifacts to custom destinations on any filesystem.
+function(lonejson_copy_artifact staged destination)
   if(IS_SYMLINK "${destination}" OR IS_DIRECTORY "${destination}")
     message(FATAL_ERROR "refusing unsafe artifact destination: ${destination}")
   endif()
-  file(COPY_FILE "${staged}" "${destination}" RESULT _lonejson_copy_result)
+  file(COPY_FILE "${staged}" "${destination}" ONLY_IF_DIFFERENT RESULT _lonejson_copy_result)
   if(NOT _lonejson_copy_result STREQUAL "0")
     message(FATAL_ERROR
       "failed to publish artifact ${destination}: ${_lonejson_copy_result}")
   endif()
+endfunction()
+
+function(lonejson_publish_artifact staged destination)
+  lonejson_copy_artifact("${staged}" "${destination}")
   file(REMOVE "${staged}")
 endfunction()

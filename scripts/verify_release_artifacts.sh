@@ -45,6 +45,7 @@ require_command sha256sum
 require_command tar
 require_command gzip
 require_command grep
+require_command realpath
 require_command strings
 require_command file
 
@@ -118,6 +119,64 @@ scan_payload_for_local_paths() {
     rel_path="${file_path#"$root"/}"
     scan_text_for_local_paths "$artifact" "$rel_path" "$file_path"
   done < <(find "$root" -type f | sort)
+}
+
+decode_documentation_path() {
+  local remaining=$1 destination=$2 decoded='' escape byte
+  while [[ "$remaining" =~ %([[:xdigit:]]{2}) ]]; do
+    escape=${BASH_REMATCH[0]}
+    [[ "${BASH_REMATCH[1]}" != 00 ]] || return 1
+    printf -v byte '%b' "\\x${BASH_REMATCH[1]}"
+    decoded+=${remaining%%"$escape"*}$byte
+    remaining=${remaining#*"$escape"}
+  done
+  printf -v "$destination" '%s' "$decoded$remaining"
+}
+
+check_documentation_links() {
+  local artifact=$1 root=$2 readme doc line link path target
+  local parentheses='\([^[:space:]()]*\)'
+  local escaped='\\[[:punct:]]'
+  local bare="([^<[:space:]()]|$escaped|$parentheses)([^[:space:]()]|$escaped|$parentheses)*"
+  local title="([[:blank:]]+(\"[^\"]*\"|'[^']*'|\\([^()]*\\)))?"
+  local code_span='`+[^`]+`+'
+  local inline="($code_span)|\\]\\((<[^<>]+>|$bare)$title[[:blank:]]*\\)"
+
+  while IFS= read -r readme; do
+    for doc in "$readme" "${readme%/*}"/docs/*.md; do
+      [[ -f "$doc" ]] || continue
+      while IFS= read -r line || [[ -n "$line" ]]; do
+        while [[ "$line" =~ $inline ]]; do
+          link=${BASH_REMATCH[2]}
+          line=${line#*"${BASH_REMATCH[0]}"}
+          [[ -n "$link" ]] || continue
+          if [[ "$link" == \<* ]]; then
+            link=${link#<}
+            link=${link%>}
+          fi
+          case "$link" in
+            \#* | *:* | //*) continue ;;
+          esac
+          link=${link%%\#*}
+          path=${link//\\\(/(}
+          path=${path//\\\)/)}
+          if [[ "$path" == *%* ]] && ! decode_documentation_path "$path" path; then
+            fail_artifact "$artifact" "${doc#"$root"/}" \
+              "invalid documentation link target: $link"
+          fi
+          if [[ "$path" == /* || ! -e "${doc%/*}/$path" ]] ||
+            ! target=$(realpath -- "${doc%/*}/$path"); then
+            fail_artifact "$artifact" "${doc#"$root"/}" \
+              "missing documentation link target: $link"
+          fi
+          if [[ "$target" != "$root" && "$target" != "$root/"* ]]; then
+            fail_artifact "$artifact" "${doc#"$root"/}" \
+              "documentation link leaves payload: $link"
+          fi
+        done
+      done <"$doc"
+    done
+  done < <(find "$root" -type f -name README.md)
 }
 
 scan_shipped_payload_for_bootlin_toolchain_paths() {
@@ -257,6 +316,7 @@ extract_artifact() {
       cp "$source_path" "$artifact_root/"
       ;;
   esac
+  check_documentation_links "$artifact" "$artifact_root"
 
   while IFS= read -r nested; do
     nested_root="$nested.expanded"
@@ -273,6 +333,7 @@ extract_artifact() {
         gzip -cd "$nested" >"$nested_root/$(basename "${nested%.gz}")"
         ;;
     esac
+    check_documentation_links "$artifact" "$nested_root"
   done < <(find "$artifact_root" -type f \
     \( -name '*.tar.gz' -o -name '*.tgz' -o -name '*.zip' -o -name '*.rock' \
        -o -name '*.src.rock' -o -name '*.h.gz' \) |

@@ -4,8 +4,8 @@ endif()
 if(NOT DEFINED LONEJSON_RELEASE_VERSION)
   message(FATAL_ERROR "LONEJSON_RELEASE_VERSION is required")
 endif()
-if(NOT DEFINED LONEJSON_SINGLE_HEADER_DIST_GZ)
-  message(FATAL_ERROR "LONEJSON_SINGLE_HEADER_DIST_GZ is required")
+if(NOT DEFINED LONEJSON_SINGLE_HEADER_RELEASE_GZ)
+  message(FATAL_ERROR "LONEJSON_SINGLE_HEADER_RELEASE_GZ is required")
 endif()
 
 function(lonejson_read_normalized out_var path)
@@ -25,18 +25,18 @@ endfunction()
 
 execute_process(
   COMMAND "${CMAKE_COMMAND}" --build "${LONEJSON_BINARY_DIR}"
-          --target package-single-header
+          --target generate-single-header
   RESULT_VARIABLE build_status
   OUTPUT_VARIABLE build_out
   ERROR_VARIABLE build_err)
 if(NOT build_status EQUAL 0)
   message(FATAL_ERROR
-          "package-single-header build failed:\n${build_out}\n${build_err}")
+          "generate-single-header build failed:\n${build_out}\n${build_err}")
 endif()
 
-if(NOT EXISTS "${LONEJSON_SINGLE_HEADER_DIST_GZ}")
+if(NOT EXISTS "${LONEJSON_SINGLE_HEADER_RELEASE_GZ}")
   message(FATAL_ERROR
-          "missing generated single-header release artifact: ${LONEJSON_SINGLE_HEADER_DIST_GZ}")
+          "missing generated single-header release artifact: ${LONEJSON_SINGLE_HEADER_RELEASE_GZ}")
 endif()
 
 find_program(LONEJSON_GZIP_BIN NAMES gzip)
@@ -45,7 +45,7 @@ if(NOT LONEJSON_GZIP_BIN)
 endif()
 
 execute_process(
-  COMMAND "${LONEJSON_GZIP_BIN}" -cd "${LONEJSON_SINGLE_HEADER_DIST_GZ}"
+  COMMAND "${LONEJSON_GZIP_BIN}" -cd "${LONEJSON_SINGLE_HEADER_RELEASE_GZ}"
   RESULT_VARIABLE gzip_status
   OUTPUT_VARIABLE dist_header
   ERROR_VARIABLE gzip_err)

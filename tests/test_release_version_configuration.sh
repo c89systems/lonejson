@@ -21,10 +21,26 @@ fi
 cmake -S "$repo_root" -B "$tmp_dir/cmake-version" -G Ninja \
   -D LONEJSON_VERSION_OVERRIDE=7.8.9 \
   -D LONEJSON_BUILD_TESTS=OFF \
-  -D LONEJSON_BUILD_EXAMPLES=OFF \
+  -D LONEJSON_BUILD_EXAMPLES=ON \
+  -D "LONEJSON_DIST_DIR=$tmp_dir/unused-dist" \
   >"$tmp_dir/cmake-version.out" 2>"$tmp_dir/cmake-version.err"
 grep -qx "CMAKE_PROJECT_VERSION:STATIC=$override_version" \
   "$tmp_dir/cmake-version/CMakeCache.txt"
+# Artifact publishing would reject this build-local destination.
+if ! cmake --build "$tmp_dir/cmake-version" --target example_parse_string \
+    >"$tmp_dir/standalone-build.log" 2>&1; then
+  cat "$tmp_dir/standalone-build.log" >&2; exit 1
+fi
+cmake "-DLONEJSON_BINARY_DIR=$tmp_dir/cmake-version" \
+  "-DLONEJSON_RELEASE_VERSION=$override_version" \
+  "-DLONEJSON_SINGLE_HEADER_RELEASE_GZ=$tmp_dir/cmake-version/generated/lonejson-$override_version.h.gz" \
+  -P "$repo_root/cmake/check_single_header_release_version.cmake"
+cmake "-DLONEJSON_BINARY_DIR=$tmp_dir/cmake-version" \
+  "-DLONEJSON_PUBLIC_HEADER=$repo_root/include/lonejson.h" \
+  "-DLONEJSON_SINGLE_HEADER_BUILD=$tmp_dir/cmake-version/generated/include/lonejson_single_header.h" \
+  "-DLONEJSON_SINGLE_HEADER_BUILD_ALIAS=$tmp_dir/cmake-version/generated/single-header/include/lonejson.h" \
+  -P "$repo_root/cmake/check_single_header_version.cmake"
+[[ ! -e "$tmp_dir/unused-dist" ]]
 
 env -u LONEJSON_VERSION_OVERRIDE cmake \
   -S "$repo_root" -B "$tmp_dir/cmake-environment-version" -G Ninja \
