@@ -38,9 +38,9 @@ if [[ "$action" == freeze ]]; then
 fi
 if [[ "$action" == check ]]; then
   if [[ ! -f "$baseline_root/baseline.json" || ! -f "$baseline_root/lua/baseline.json" ]]; then
-    printf 'bench-check skipped: missing frozen benchmark baseline for host %s\n' "$LONEJSON_BENCH_HOST_ID" >&2
+    printf 'bench-check requires both frozen benchmark baselines for host %s\n' "$LONEJSON_BENCH_HOST_ID" >&2
     printf "  C baseline: %s\n  Lua baseline: %s\n" "$baseline_root/baseline.json" "$baseline_root/lua/baseline.json" >&2
-    exit 0
+    exit 1
   fi
   preflight=$(cmake "-DPOLICY_HEADER=$root/bench/lonejson_measure.h" \
     "-DC_BASELINE=$baseline_root/baseline.json" "-DLUA_BASELINE=$baseline_root/lua/baseline.json" \
@@ -54,6 +54,10 @@ if [[ "$action" == check ]]; then
   [[ -n "$LONEJSON_BENCH_REFERENCE_REVISION" && -n "$reference_src_tree" && -n "$reference_include_tree" && -n "$reference_lua_tree" ]] || exit 1
   export LONEJSON_BENCH_REFERENCE_REVISION
   if [[ -z "$reference" ]]; then
+    if [[ ${LONEJSON_BENCH_RECONSTRUCT_REFERENCE:-0} != 1 ]]; then
+      printf 'Set LONEJSON_BENCH_RECONSTRUCT_REFERENCE=1 to authorize reconstructing the benchmark reference under build/.\n' >&2
+      exit 1
+    fi
     reference=$("$root/scripts/prepare_benchmark_reference.sh" "$root" "$reference_src_tree" "$reference_include_tree" "$reference_lua_tree")
   fi
 elif [[ -n "$reference" ]]; then

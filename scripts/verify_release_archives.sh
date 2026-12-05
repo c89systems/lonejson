@@ -9,9 +9,11 @@ cleanup() {
 }
 trap cleanup EXIT
 
-repo_root=${1:?usage: verify_release_archives.sh REPO_ROOT [CHECKSUMS] [BUILD_ROOT]}
+repo_root=${1:?usage: verify_release_archives.sh REPO_ROOT [CHECKSUMS [BUILD_ROOT [DIST_DIR [full|binary]]]]}
 checksums=${2:-}
 build_root=${3:-}
+package_scope=${5:-}
+case "$package_scope" in ''|full|binary) ;; *) printf 'unknown SDK verification scope: %s\n' "$package_scope" >&2; exit 2 ;; esac
 
 repo_root="$(CDPATH= cd -- "$repo_root" && pwd)"
 if [[ -z "$checksums" ]]; then
@@ -127,7 +129,8 @@ run_archive_consumers() {
       ;;
     *-linux-*:*)
       if [[ ! -f "$build_root/$preset/CMakeCache.txt" ]]; then
-        printf 'Built relocated consumers for %s; execution requires its configured build tree.\n' "$target_id"
+        printf 'Missing configured runtime build for %s consumers.\n' "$target_id" >&2
+        [[ -z "$package_scope" ]] || exit 1
         return
       fi
       if [[ "$target_id" == x86_64-linux-gnu ]]; then
@@ -220,9 +223,6 @@ target_pkg_config_path() {
   printf '%s' "$package_root/lib/pkgconfig"
   if [[ -n "$dependency_root" && -d "$dependency_root/lib/pkgconfig" ]]; then
     printf ':%s' "$dependency_root/lib/pkgconfig"
-  fi
-  if [[ -n "${PKG_CONFIG_PATH:-}" ]]; then
-    printf ':%s' "$PKG_CONFIG_PATH"
   fi
   printf '\n'
 }
@@ -516,7 +516,7 @@ require_archive_consumer_metadata() {
   local pkg_config_static_flags raw_link_flags runtime_link_flags cmake_source_dir cmake_build_dir
   local adapter_source adapter_cmake_source_dir adapter_cmake_build_dir
   local adapter_pkg_config_flags adapter_c89_flags cmake_prefix_path pkg_config_path
-  local adapter_dependency_root adapter_runtime_link_flags
+  local adapter_dependency_root adapter_runtime_link_flags name installed_version
   local darwin_deployment_target cmake_system_name
 
   load_target_tools "$preset" "$target_id"
@@ -549,15 +549,34 @@ int main(void) {
 EOF
 
   require_command pkg-config
-  pkg_config_flags="$(PKG_CONFIG_PATH="$pkg_config_path" pkg-config --cflags --libs lonejson)"
-  pkg_config_static_flags="$(PKG_CONFIG_PATH="$pkg_config_path" pkg-config --cflags --static --libs lonejson)"
+  if [[ -n "$package_scope" ]]; then
+    if [[ -z "$adapter_dependency_root" || ! -d "$adapter_dependency_root/lib/pkgconfig" ]]; then
+      printf 'Missing configured cpkt SDK for %s facade consumers.\n' "$target_id" >&2
+      exit 1
+    fi
+    for name in lonejson lonejson-curl lonejson-openssl lonejson-jwt lonejson-oidc; do
+      installed_version=$(PKG_CONFIG_PATH= PKG_CONFIG_LIBDIR="$pkg_config_path" pkg-config --modversion "$name")
+      if [[ "$installed_version" != "$release_version" ]]; then
+        printf 'SDK pkg-config version mismatch for %s/%s: expected %s, got %s\n' \
+          "$target_id" "$name" "$release_version" "$installed_version" >&2
+        exit 1
+      fi
+    done
+  fi
+  pkg_config_flags="$(PKG_CONFIG_PATH= PKG_CONFIG_LIBDIR="$pkg_config_path" pkg-config --cflags --libs lonejson)"
+  pkg_config_static_flags="$(PKG_CONFIG_PATH= PKG_CONFIG_LIBDIR="$pkg_config_path" pkg-config --cflags --static --libs lonejson)"
+  if [[ " $pkg_config_static_flags " != *' -llonejson '* ]]; then
+    printf 'Missing lonejson archive dependency in pkg-config static flags for %s.\n' "$target_id" >&2
+    exit 1
+  fi
+  pkg_config_static_flags=${pkg_config_static_flags//-llonejson/}
   raw_compile_flags="$(target_raw_compile_flags "$target_id")"
   raw_link_flags="$(target_raw_link_flags "$target_id")"
   runtime_link_flags="$(target_development_runtime_flags "$target_id" "$preset" "$package_root/lib")"
   # shellcheck disable=SC2086
   run_with_target_path "$target_id" "$CC" "$consumer_source" $TARGET_CFLAGS $raw_compile_flags $pkg_config_flags $raw_link_flags $runtime_link_flags -o "$tmp_dir/pkg-config-consumer"
   # shellcheck disable=SC2086
-  run_with_target_path "$target_id" "$CC" "$consumer_source" $TARGET_CFLAGS $raw_compile_flags $pkg_config_static_flags $raw_link_flags $runtime_link_flags -o "$tmp_dir/pkg-config-static-consumer"
+  run_with_target_path "$target_id" "$CC" "$consumer_source" $TARGET_CFLAGS $raw_compile_flags "$package_root/lib/liblonejson.a" $pkg_config_static_flags $raw_link_flags $runtime_link_flags -o "$tmp_dir/pkg-config-static-consumer"
 
   cmake_source_dir="$tmp_dir/cmake-consumer"
   cmake_build_dir="$tmp_dir/cmake-build"
@@ -569,7 +588,11 @@ project(lonejson_archive_consumer C)
 include("${LONEJSON_DEVELOPMENT_RUNTIME_MODULE}")
 get_filename_component(policy_dir "${LONEJSON_DEVELOPMENT_RUNTIME_MODULE}" DIRECTORY)
 include("${policy_dir}/LonejsonLinkWarnings.cmake")
-find_package(lonejson CONFIG REQUIRED)
+if(DEFINED LONEJSON_EXPECTED_SDK_VERSION)
+  find_package(lonejson "${LONEJSON_EXPECTED_SDK_VERSION}" EXACT CONFIG REQUIRED)
+else()
+  find_package(lonejson CONFIG REQUIRED)
+endif()
 add_executable(lonejson_archive_consumer_shared main.c)
 target_link_libraries(lonejson_archive_consumer_shared PRIVATE lonejson::lonejson)
 add_executable(lonejson_archive_consumer_static main.c)
@@ -609,6 +632,7 @@ EOF
       -D "CMAKE_TOOLCHAIN_FILE=$(target_toolchain_file "$target_id")"
     )
   fi
+  if [[ -n "$package_scope" ]]; then cmake_args+=("-DLONEJSON_EXPECTED_SDK_VERSION=$release_version"); fi
   run_with_target_path "$target_id" cmake "${cmake_args[@]}"
   run_with_target_path "$target_id" cmake --build "$cmake_build_dir"
   run_archive_consumers "$target_id" "$preset" "$package_root/lib" \
@@ -656,7 +680,7 @@ int main(void) {
 }
 EOF
 
-  adapter_pkg_config_flags="$(PKG_CONFIG_PATH="$pkg_config_path" pkg-config --cflags --libs lonejson-curl lonejson-oidc lonejson-openssl)"
+  adapter_pkg_config_flags="$(PKG_CONFIG_PATH= PKG_CONFIG_LIBDIR="$pkg_config_path" pkg-config --cflags --libs lonejson-curl lonejson-oidc lonejson-openssl)"
   adapter_c89_flags="-std=c89 -Wall -Wextra -Werror -Werror=implicit-function-declaration"
   adapter_runtime_link_flags="$(target_development_runtime_flags "$target_id" "$preset" "$package_root/lib:$adapter_dependency_root/lib")"
   # shellcheck disable=SC2086
@@ -672,6 +696,7 @@ project(lonejson_archive_adapter_consumer C)
 include("${LONEJSON_DEVELOPMENT_RUNTIME_MODULE}")
 get_filename_component(policy_dir "${LONEJSON_DEVELOPMENT_RUNTIME_MODULE}" DIRECTORY)
 include("${policy_dir}/LonejsonLinkWarnings.cmake")
+list(PREPEND CMAKE_FIND_ROOT_PATH "${LONEJSON_CONSUMER_DEPENDENCY_ROOT}")
 find_package(lonejson CONFIG REQUIRED COMPONENTS curl oidc openssl)
 add_executable(lonejson_archive_adapter_consumer main.c)
 target_compile_options(lonejson_archive_adapter_consumer PRIVATE
@@ -715,6 +740,7 @@ EOF
       -D "CMAKE_TOOLCHAIN_FILE=$(target_toolchain_file "$target_id")"
     )
   fi
+  cmake_args+=("-DLONEJSON_CONSUMER_DEPENDENCY_ROOT=$adapter_dependency_root")
   run_with_target_path "$target_id" cmake "${cmake_args[@]}"
   run_with_target_path "$target_id" cmake --build "$adapter_cmake_build_dir"
   run_archive_consumers "$target_id" "$preset" "$package_root/lib:$adapter_dependency_root/lib" \
@@ -726,6 +752,14 @@ require_command pkg-config
 require_command tar
 
 verified=0
+native_target=
+release_version=
+if [[ -n "$package_scope" ]]; then
+  native_target=$("$repo_root/scripts/detect_native_target.sh")
+  release_version=$("$repo_root/scripts/release_version.sh")
+fi
+native_sdk=
+native_preset=host
 while read -r _hash artifact; do
   target_id="$(archive_target_id "$artifact")"
   [[ -n "$target_id" ]] || continue
@@ -735,6 +769,10 @@ while read -r _hash artifact; do
     exit 1
   fi
   preset="$(target_preset "$target_id")"
+  if [[ -n "$package_scope" && ! -f "$build_root/$preset/CMakeCache.txt" ]]; then
+    printf 'Missing configured build for %s package verification.\n' "$target_id" >&2
+    exit 1
+  fi
   tmp_dir="$(mktemp -d "$workspace_root/build/verify_release_archives.XXXXXX")"
   owned_workspaces+=("$tmp_dir")
   package_root="$(extract_archive "$archive" "$tmp_dir")"
@@ -752,7 +790,12 @@ while read -r _hash artifact; do
     require_archive_contract "$archive" "$target_id" "$preset" "$tmp_dir/relocated-sdk"
   fi
   require_archive_consumer_metadata "$target_id" "$preset" "$tmp_dir" "$tmp_dir/relocated-sdk"
-  rm -rf -- "$tmp_dir"
+  if [[ "$target_id" == "$native_target" ]]; then
+    native_sdk="$tmp_dir/relocated-sdk"
+    native_preset=$preset
+  else
+    rm -rf -- "$tmp_dir"
+  fi
   verified=$((verified + 1))
 done <"$checksums"
 
@@ -760,6 +803,36 @@ if [[ "$verified" -eq 0 ]]; then
   printf 'release archive verification failed: no binary SDK archives listed in %s\n' \
     "$checksums" >&2
   exit 1
+fi
+
+if [[ -n "$package_scope" ]]; then
+  tmp_dir=$(mktemp -d "$workspace_root/build/verify-release-products.XXXXXX")
+  owned_workspaces+=("$tmp_dir")
+  if [[ -z "$native_sdk" ]]; then
+    cmake --build "$build_root/host" --target lonejson_shared
+    native_sdk="$tmp_dir/sdk"
+    cmake --install "$build_root/host" --prefix "$native_sdk"
+  fi
+  header="$dist_dir/lonejson-$release_version.h.gz"
+  cmake "-DLONEJSON_RELEASE_VERSION=$release_version" "-DLONEJSON_SINGLE_HEADER_RELEASE_GZ=$header" \
+    -P "$repo_root/cmake/check_single_header_release_version.cmake"
+  gzip -cd "$header" >"$tmp_dir/lonejson.h"
+  load_target_tools "$native_preset" "$native_target"
+  runtime_link_flags=$(target_development_runtime_flags "$native_target" "$native_preset" "$tmp_dir")
+  raw_compile_flags=$(target_raw_compile_flags "$native_target")
+  raw_link_flags=$(target_raw_link_flags "$native_target")
+  # shellcheck disable=SC2086
+  "$CC" $TARGET_CFLAGS $raw_compile_flags -D_POSIX_C_SOURCE=200809L -D_FILE_OFFSET_BITS=64 \
+    -DLONEJSON_IMPLEMENTATION -I"$tmp_dir" "$repo_root/tests/test_link_consumer.c" \
+    $raw_link_flags $runtime_link_flags -o "$tmp_dir/header-smoke"
+  "$tmp_dir/header-smoke"
+  rockspec="lonejson-$release_version-1.rockspec"
+  rock="$dist_dir/lonejson-$release_version-1.src.rock"
+  lua_source="lonejson-lua-$release_version.tar.gz"
+  unzip -p "$rock" "$rockspec" | cmp - "$dist_dir/$rockspec"
+  unzip -p "$rock" "$lua_source" | cmp - "$dist_dir/$lua_source"
+  "$repo_root/scripts/smoke_lua_src_rock.sh" "$rock" "$native_sdk/lib" \
+    "${LUA:-$("$repo_root/scripts/resolve_lua55.sh")}" "${LUAROCKS:-luarocks}"
 fi
 
 printf 'release archive verification passed: %s (%d binary SDK archive(s))\n' \

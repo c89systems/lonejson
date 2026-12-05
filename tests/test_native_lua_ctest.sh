@@ -16,10 +16,10 @@ cat >"$work/bin/make" <<'SH'
 #!/usr/bin/env bash
 set -euo pipefail
 if [[ "$*" == *' bench-check '* ]]; then
-  printf '%s\n' 'bench-check skipped: missing frozen benchmark baseline for host missing-test-host' \
+  printf '%s\n' 'bench-check requires both frozen benchmark baselines for host missing-test-host' \
     'perflogs/hosts/missing-test-host/baseline.json' \
     'perflogs/hosts/missing-test-host/lua/baseline.json'
-  exit 0
+  exit 1
 fi
 [[ "$1" == -C && "$2" == "$NATIVE_TEST_ROOT" && "$3" == lua-rock ]]
 [[ "${@: -1}" == "LONEJSON_LUA_BUILD_DIR=$NATIVE_TEST_BUILD" ]]
@@ -109,12 +109,12 @@ cmake -S "$fixture" -B "$fixture/build/native" -G Ninja \
 run_tests() {
   PATH="$work/bin:$PATH" ctest --test-dir "$fixture/build/native" --no-tests=error --output-on-failure -j 1 "$@"
 }
-run_tests -R '^lonejson_lua_(native|schema_cache|encode_stats)_tests$' >"$work/main.log" 2>&1 || {
+run_tests -R '^lonejson_lua_(native|native_fuzz|schema_cache|encode_stats)_tests$' >"$work/main.log" 2>&1 || {
   cat "$work/main.log" >&2; exit 1;
 }
 [[ $(head -1 "$NATIVE_TEST_EVENTS") == prepare ]]
 for script in test_lua.lua test_lua_fuzz.lua test_lua_schema_cache.lua test_lua_encode_stats.lua; do
-  grep -Fx "lua $script" "$NATIVE_TEST_EVENTS" >/dev/null
+  [[ $(grep -Fxc "lua $script" "$NATIVE_TEST_EVENTS") == 1 ]]
 done
 grep -F -- '-DLONEJSON_TEST_MAP_ANALYSIS_COUNTER=1' "$NATIVE_TEST_EVENTS" >/dev/null
 grep -F -- '-DLONEJSON_TEST_LUA_ENCODE_STATS=1' "$NATIVE_TEST_EVENTS" >/dev/null
@@ -137,7 +137,7 @@ cmp "$work/expected" "$NATIVE_TEST_EVENTS"
 if run_tests -R '^lonejson_(bench_(baseline_history|measurement)|lua_native)_tests$' >"$work/bench.log" 2>&1; then
   printf 'benchmark ownership probes did not stop at the Lua boundary\n' >&2; exit 1
 fi
-printf 'prepare\nlua bench_baseline_history.lua\nlua test_bench_measurement.lua\nlua test_lua.lua\nlua test_lua_fuzz.lua\n' >"$work/expected"
+printf 'prepare\nlua bench_baseline_history.lua\nlua test_bench_measurement.lua\nlua test_lua.lua\n' >"$work/expected"
 if ! cmp "$work/expected" "$NATIVE_TEST_EVENTS"; then
   cat "$work/bench.log" >&2; exit 1
 fi

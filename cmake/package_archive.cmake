@@ -167,7 +167,7 @@ includedir=\${prefix}/include
 Name: lonejson-jwt
 Description: lonejson JWT/JWK/JWKS public API opt-in
 Version: ${LONEJSON_VERSION}
-Requires: lonejson
+Requires: lonejson >= ${LONEJSON_VERSION}
 Cflags: -DLONEJSON_WITH_JWT
 ")
 
@@ -181,7 +181,7 @@ includedir=\${prefix}/include
 Name: lonejson-oidc
 Description: lonejson OAuth2/OIDC public API opt-in
 Version: ${LONEJSON_VERSION}
-Requires: lonejson-jwt
+Requires: lonejson-jwt >= ${LONEJSON_VERSION}
 Cflags: -DLONEJSON_WITH_OIDC
 ")
 
@@ -195,7 +195,7 @@ includedir=\${prefix}/include
 Name: lonejson-curl
 Description: lonejson libcurl adapter opt-in
 Version: ${LONEJSON_VERSION}
-Requires: lonejson libcurl
+Requires: lonejson >= ${LONEJSON_VERSION}, libcurl >= ${LONEJSON_CURL_MIN_VERSION}
 Cflags: -DLONEJSON_WITH_CURL
 ")
 
@@ -209,7 +209,7 @@ includedir=\${prefix}/include
 Name: lonejson-openssl
 Description: lonejson OpenSSL auth provider opt-in
 Version: ${LONEJSON_VERSION}
-Requires: lonejson-jwt openssl >= 3.0
+Requires: lonejson-jwt >= ${LONEJSON_VERSION}, openssl >= ${LONEJSON_OPENSSL_MIN_VERSION}
 Cflags: -DLONEJSON_WITH_OPENSSL
 ")
 
@@ -259,9 +259,9 @@ if(NOT TARGET lonejson::oidc AND (NOT lonejson_FIND_COMPONENTS OR \"oidc\" IN_LI
 endif()
 
 if(\"curl\" IN_LIST lonejson_FIND_COMPONENTS)
-  find_dependency(CURL)
+  find_dependency(CURL ${LONEJSON_CURL_MIN_VERSION} CONFIG)
 endif()
-if(NOT TARGET lonejson::curl AND (\"curl\" IN_LIST lonejson_FIND_COMPONENTS OR TARGET CURL::libcurl))
+if(NOT TARGET lonejson::curl AND \"curl\" IN_LIST lonejson_FIND_COMPONENTS)
   add_library(lonejson::curl INTERFACE IMPORTED)
   set_target_properties(lonejson::curl PROPERTIES
     INTERFACE_COMPILE_DEFINITIONS LONEJSON_WITH_CURL
@@ -270,9 +270,9 @@ if(NOT TARGET lonejson::curl AND (\"curl\" IN_LIST lonejson_FIND_COMPONENTS OR T
 endif()
 
 if(\"openssl\" IN_LIST lonejson_FIND_COMPONENTS)
-  find_dependency(OpenSSL 3.0)
+  find_dependency(OpenSSL ${LONEJSON_OPENSSL_MIN_VERSION} CONFIG)
 endif()
-if(NOT TARGET lonejson::openssl AND (\"openssl\" IN_LIST lonejson_FIND_COMPONENTS OR TARGET OpenSSL::Crypto))
+if(NOT TARGET lonejson::openssl AND \"openssl\" IN_LIST lonejson_FIND_COMPONENTS)
   add_library(lonejson::openssl INTERFACE IMPORTED)
   set_target_properties(lonejson::openssl PROPERTIES
     INTERFACE_COMPILE_DEFINITIONS LONEJSON_WITH_OPENSSL

@@ -4,10 +4,11 @@ repo_root=$1
 work=$(mktemp -d "$repo_root/build/benchmark-reference-test.XXXXXX")
 trap 'rm -rf -- "$work"' EXIT
 source_root="$work/source"
-mkdir -p "$source_root"/{src,include,lua,bench,cmake,scripts,tests}
-for directory in src include lua bench cmake scripts tests; do
+mkdir -p "$source_root"/{src,include,lua,bench,cmake,scripts,tests,tools}
+for directory in src include lua bench cmake scripts tests tools; do
   printf 'original %s\n' "$directory" > "$source_root/$directory/marker"
 done
+cp "$repo_root/scripts/require_build_workspace.sh" "$source_root/scripts/"
 for file in CMakeLists.txt CMakePresets.json Makefile; do printf 'fixture\n' > "$source_root/$file"; done
 git -C "$source_root" init -q -b feature
 git -C "$source_root" config user.name 'Benchmark fixture'
@@ -27,8 +28,10 @@ grep -Fx '0.0.0' "$reference/VERSION"
 mkdir -p "$reference/build"
 printf 'keep compiled artifacts\n' > "$reference/build/keep"
 printf 'updated harness\n' > "$source_root/bench/marker"
+rm "$source_root/tests/marker"
 again=$("$repo_root/scripts/prepare_benchmark_reference.sh" "$source_root" "$src_tree" "$include_tree" "$lua_tree")
 [[ "$again" == "$reference" && -f "$reference/build/keep" ]]
+[[ ! -e "$reference/tests/marker" ]]
 cmp "$source_root/bench/marker" "$reference/bench/marker"
 grep -Fx 'original src' "$reference/src/marker"
 git -C "$source_root" add src bench
@@ -36,7 +39,7 @@ git -C "$source_root" commit -q -m 'test(bench): update implementation and harne
 historical=$(git -C "$source_root" rev-parse HEAD)
 src_tree=$(git -C "$source_root" rev-parse HEAD:src)
 git -C "$source_root" checkout -q --orphan landed
-git -C "$source_root" add CMakeLists.txt CMakePresets.json Makefile src include lua bench cmake scripts tests
+git -C "$source_root" add CMakeLists.txt CMakePresets.json Makefile src include lua bench cmake scripts tests tools
 git -C "$source_root" commit -q -m 'test(bench): squash verified fixture'
 git clone -q --no-local --single-branch --branch landed "$source_root" "$work/clone"
 if git -C "$work/clone" cat-file -e "$historical^{commit}" 2>/dev/null; then

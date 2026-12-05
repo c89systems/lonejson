@@ -5,6 +5,9 @@
 if(CMAKE_HOST_SYSTEM_NAME STREQUAL "Darwin" AND LONEJSON_CAN_RUN_LUA_NATIVE_TESTS
     AND NOT LONEJSON_ENABLE_ASAN AND NOT LONEJSON_ENABLE_TSAN)
   find_program(LONEJSON_MAKE_EXECUTABLE NAMES gmake make REQUIRED)
+  if(NOT LONEJSON_LUAROCKS_EXECUTABLE)
+    message(FATAL_ERROR "Native macOS Lua tests require luarocks.")
+  endif()
   add_test(NAME lonejson_lua_native_prepare COMMAND "${LONEJSON_MAKE_EXECUTABLE}"
     -C "${CMAKE_CURRENT_SOURCE_DIR}" lua-rock
     "LUA=${LONEJSON_LUA_EXECUTABLE}" "LUAROCKS=${LONEJSON_LUAROCKS_EXECUTABLE}"
@@ -14,7 +17,7 @@ if(CMAKE_HOST_SYSTEM_NAME STREQUAL "Darwin" AND LONEJSON_CAN_RUN_LUA_NATIVE_TEST
   add_test(NAME lonejson_lua_native_tests COMMAND bash
     "${CMAKE_CURRENT_SOURCE_DIR}/scripts/test_lua_native.sh"
     "${LONEJSON_LUA_EXECUTABLE}" "${LONEJSON_LUAROCKS_EXECUTABLE}"
-    tests/test_lua.lua tests/test_lua_fuzz.lua)
+    tests/test_lua.lua)
   add_test(NAME lonejson_lua_native_fuzz_tests COMMAND bash
     "${CMAKE_CURRENT_SOURCE_DIR}/scripts/test_lua_native.sh"
     "${LONEJSON_LUA_EXECUTABLE}" "${LONEJSON_LUAROCKS_EXECUTABLE}"

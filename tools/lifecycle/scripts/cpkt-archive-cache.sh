@@ -19,13 +19,12 @@ cpkt_cached_archive_sha256() {
   fi
 }
 
-# Leave a verified destination, or no destination on a genuine miss. Any I/O
-# error is fatal: never hide a failed cache reuse behind a network download.
-cpkt_restore_cached_archive() (
-  local destination=$1 expected=$2 candidate actual temporary
+# Print the verified archive path, or the intended destination on a miss.
+cpkt_select_cached_archive() (
+  local destination=$1 expected=$2 candidate actual
   if [[ -f "$destination" ]]; then
     actual=$(cpkt_cached_archive_sha256 "$destination") || exit 1
-    [[ "$actual" != "$expected" ]] || exit 0
+    if [[ "$actual" == "$expected" ]]; then printf '%s\n' "$destination"; exit 0; fi
     printf 'cpkt-archive-cache: discarding corrupt cached archive: %s\n' "$destination" >&2
     rm -f -- "$destination" || exit 1
   fi
@@ -34,17 +33,8 @@ cpkt_restore_cached_archive() (
     case "${candidate##*/}" in .*|*.tmp.*|*.part-*) continue ;; esac
     actual=$(cpkt_cached_archive_sha256 "$candidate") || exit 1
     [[ "$actual" == "$expected" ]] || continue
-    temporary=$(mktemp "${destination}.tmp.XXXXXXXXXX") || exit 1
-    trap 'rm -f -- "$temporary"' EXIT
-    trap 'exit 1' HUP INT TERM
-    cp -- "$candidate" "$temporary" || exit 1
-    actual=$(cpkt_cached_archive_sha256 "$temporary") || exit 1
-    if [[ "$actual" != "$expected" ]]; then
-      printf 'cpkt-archive-cache: cached archive changed during reuse: %s\n' "$candidate" >&2
-      exit 1
-    fi
-    mv -- "$temporary" "$destination" || exit 1
+    printf '%s\n' "$candidate"
     exit 0
   done
-  exit 0
+  printf '%s\n' "$destination"
 )

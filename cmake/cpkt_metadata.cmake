@@ -1,6 +1,9 @@
 set(LONEJSON_CPKT_PINNED_VERSION "0.8.0")
 set(LONEJSON_CPKT_CURL_VERSION "8.22.0")
 set(LONEJSON_CPKT_OPENSSL_VERSION "3.6.5")
+# Installed facade floors are independent of acquisition pins.
+set(LONEJSON_CURL_MIN_VERSION "8.22.0")
+set(LONEJSON_OPENSSL_MIN_VERSION "3.0")
 set(LONEJSON_CPKT_BASE_URL_DEFAULT
     "https://github.com/c89systems/cpkt/releases/download/v${LONEJSON_CPKT_PINNED_VERSION}")
 

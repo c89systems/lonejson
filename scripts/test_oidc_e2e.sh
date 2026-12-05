@@ -2,7 +2,7 @@
 set -euo pipefail
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-build_dir=${LONEJSON_E2E_BUILD_DIR:-$repo_root/build/host-curl}
+build_dir=${LONEJSON_E2E_BUILD_DIR:-$repo_root/build/debug-curl}
 oidc_port=${LONEJSON_OIDC_E2E_PORT:-18443}
 api_fixture_port=${LONEJSON_API_FIXTURE_E2E_PORT:-18080}
 issuer=${LONEJSON_OIDC_E2E_ISSUER:-https://localhost:${oidc_port}/default}
@@ -111,7 +111,7 @@ require_command curl
 require_command cmake
 
 if [[ ! -x "$build_dir/lonejson_oidc_fixture_server" ]]; then
-  printf 'missing build/host-curl/lonejson_oidc_fixture_server; run make test-oidc-e2e\n' >&2
+  printf 'missing %s/lonejson_oidc_fixture_server; run make test-oidc-e2e\n' "$build_dir" >&2
   exit 1
 fi
 

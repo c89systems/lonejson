@@ -2,7 +2,7 @@
 set -euo pipefail
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-build_dir=${LONEJSON_E2E_BUILD_DIR:-$repo_root/build/host-curl}
+build_dir=${LONEJSON_E2E_BUILD_DIR:-$repo_root/build/debug-curl}
 nginx_https_port=${LONEJSON_NGINX_HTTPS_E2E_PORT:-8443}
 ca_file=${LONEJSON_CURL_E2E_CAINFO:-$repo_root/build/devenv/credentials/server.crt}
 
@@ -21,7 +21,7 @@ LONEJSON_CURL_E2E_PUT_URL="https://localhost:${nginx_https_port}/ingest" \
 
 # Direct example execution must discover the generated CA without the wrapper
 # supplying it, including the documented example and build working directories.
-for directory in "$repo_root" "$repo_root/examples" "$repo_root/examples/bin"; do
+for directory in "$repo_root" "$repo_root/examples" "$build_dir"; do
   (
     cd "$directory"
     env -u LONEJSON_CURL_E2E_CAINFO \

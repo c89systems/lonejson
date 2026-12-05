@@ -8,8 +8,8 @@ pod_name="lonejson-e2e-$(printf %s "$repo_root" | sha256sum | cut -c1-12)"
 action=${1:-}
 [[ $# -gt 0 ]] && shift
 case "$action" in
-  up|down|reset|render|ps|logs) ;;
-  *) printf 'usage: %s {up|down|reset|render|ps|logs} [log-options]\n' "$0" >&2; exit 2 ;;
+  up|up-owned|down|reset|render|ps|logs) ;;
+  *) printf 'usage: %s {up|up-owned|down|reset|render|ps|logs} [log-options]\n' "$0" >&2; exit 2 ;;
 esac
 if [[ "$action" != logs && $# != 0 ]]; then
   printf '%s does not accept arguments\n' "$action" >&2
@@ -30,6 +30,11 @@ command -v podman >/dev/null || { printf 'rootless Podman is required\n' >&2; ex
   printf 'rootless Podman is required; run as the ordinary host user\n' >&2; exit 1;
 }
 
+pod_absent() {
+  local status
+  if podman pod exists "$pod_name"; then return 1; else status=$?; fi
+  [[ "$status" == 1 ]]
+}
 down() {
   if [[ -f "$manifest" ]]; then
     podman kube down "$manifest"
@@ -55,8 +60,9 @@ diagnose() {
 }
 wait_url() {
   local url=$1 deadline=$((SECONDS + 90))
+  shift
   while (( SECONDS < deadline )); do
-    if curl -fsS --max-time 3 --cacert "$generated/credentials/server.crt" "$url" >/dev/null 2>&1; then
+    if curl -fsS --max-time 3 --cacert "$generated/credentials/server.crt" "$@" "$url" >/dev/null 2>&1; then
       return 0
     fi
     sleep 1
@@ -73,11 +79,15 @@ case "$action" in
     ;;
   ps) podman pod ps --filter "name=^${pod_name}$" ;;
   logs) podman pod logs "$@" "$pod_name" ;;
-  up)
+  up|up-owned)
     command -v curl >/dev/null || { printf 'dev-up requires curl\n' >&2; exit 1; }
     # Validate all inputs before touching an existing pod or teardown manifest.
     cmake -D CHECK_ONLY=ON -P "$repo_root/scripts/render_devenv.cmake"
-    if [[ -e "$manifest" ]]; then
+    if [[ "$action" == up-owned ]] && ! pod_absent; then
+      printf 'Cannot establish that pod %s is absent. Use the existing service explicitly or run make dev-reset.\n' "$pod_name" >&2
+      exit 1
+    fi
+    if [[ "$action" == up && -e "$manifest" ]]; then
       down
     fi
     cmake -P "$repo_root/scripts/render_devenv.cmake" >/dev/null
@@ -101,8 +111,8 @@ case "$action" in
     wait_url "https://localhost:$oidc_port/.well-known/openid-configuration/default"
     wait_url "http://127.0.0.1:$api_port/health"
     # Probe the upload sink through nginx rather than assuming container order.
-    curl -fsS --max-time 3 --cacert "$generated/credentials/server.crt" \
-      -X POST -H 'Content-Type: application/json' --data '{}' "https://localhost:$nginx_port/ingest" >/dev/null
+    wait_url "https://localhost:$nginx_port/ingest" \
+      -X POST -H 'Content-Type: application/json' --data '{}'
     printf 'lonejson e2e ready: pod=%s\n  manifest=%s\n  state=%s\n  CA=%s\n' \
       "$pod_name" "$manifest" "$generated" "$generated/credentials/server.crt"
     printf '  HTTPS=https://localhost:%s/ OIDC=https://localhost:%s/default API=http://127.0.0.1:%s/health\n' \

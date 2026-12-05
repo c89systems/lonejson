@@ -106,6 +106,14 @@ chmod +x "$fixture/scripts/"* "$fixture/build/host/lonejson_bench" "$work/bin/cm
 export LONEJSON_BENCH_HOST_ID=fixture PATH="$work/bin:$PATH"
 export BENCH_TEST_REFERENCE="$work/reference"
 cp -R "$fixture" "$BENCH_TEST_REFERENCE"
+: > "$BENCH_TEST_EVENTS"
+if BENCH_TEST_MODE=pass LONEJSON_BENCH_RECONSTRUCT_REFERENCE=0 \
+    bash "$repo_root/scripts/benchmark.sh" check "$fixture" "$work/unauthorized" >"$work/log" 2>&1; then
+  printf 'benchmark prepared a reference source without authorization\n' >&2; exit 1
+fi
+grep -F 'authorize reconstructing the benchmark reference' "$work/log" >/dev/null
+[[ ! -s "$BENCH_TEST_EVENTS" ]]
+export LONEJSON_BENCH_RECONSTRUCT_REFERENCE=1
 for mode in preflight-fail reference-fail prepare-fail worker-fail warmup-fail c-fail lua-fail pass; do
   export BENCH_TEST_MODE=$mode
   : > "$BENCH_TEST_EVENTS"

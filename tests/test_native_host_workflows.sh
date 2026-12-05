@@ -22,7 +22,7 @@ set -euo pipefail
 printf 'make %s\n' "$*" >>"$HOST_WORKFLOW_EVENTS"
 if [[ "${HOST_WORKFLOW_MODE:-}" == fuzz ]]; then
   printf '%s\n' 'cmake --build --preset fuzz --target lonejson_fuzz_targets' \
-    'make lua-fuzz' 'LONEJSON_FUZZ_EXECUTIONS=1000'
+    'LONEJSON_FUZZ_EXECUTIONS=1000'
   [[ ${HOST_WORKFLOW_BAD_PLAN:-0} == 1 ]] || printf '%s\n' 'ctest --preset fuzz'
   exit 0
 fi

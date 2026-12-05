@@ -36,6 +36,13 @@
       "inherits": "debug"
     },
     {
+      "name": "debug-curl",
+      "inherits": "host-curl",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug"
+      }
+    },
+    {
       "name": "valgrind",
       "inherits": "debug",
       "cacheVariables": {
@@ -232,6 +239,10 @@
       "configurePreset": "debug-lua"
     },
     {
+      "name": "debug-curl",
+      "configurePreset": "debug-curl"
+    },
+    {
       "name": "host",
       "configurePreset": "host"
     },
@@ -386,7 +397,7 @@
     {
       "name": "debug",
       "configurePreset": "debug",
-      "filter": { "exclude": { "label": "e2e" } },
+      "filter": { "exclude": { "label": "e2e|editor" } },
       "execution": {
         "jobs": 1,
         "noTestsAction": "error",
@@ -412,7 +423,7 @@
     {
       "name": "host",
       "configurePreset": "host",
-      "filter": { "exclude": { "label": "e2e" } },
+      "filter": { "exclude": { "label": "host-policy|e2e" } },
       "execution": {
         "jobs": 1,
         "noTestsAction": "error",
@@ -425,7 +436,7 @@
     {
       "name": "host-curl",
       "configurePreset": "host-curl",
-      "filter": { "exclude": { "label": "e2e" } },
+      "filter": { "exclude": { "label": "host-policy|e2e" } },
       "execution": {
         "jobs": 1,
         "noTestsAction": "error",
@@ -434,6 +445,11 @@
       "output": {
         "outputOnFailure": true
       }
+    },
+    {
+      "name": "debug-curl",
+      "inherits": "host-curl",
+      "configurePreset": "debug-curl"
     },
     {
       "name": "asan",
@@ -564,7 +580,7 @@
     },
     {
       "name": "e2e",
-      "configurePreset": "host-curl",
+      "configurePreset": "debug-curl",
       "filter": { "include": { "label": "e2e" } },
       "execution": { "jobs": 1, "noTestsAction": "error", "stopOnFailure": true },
       "output": { "outputOnFailure": true }

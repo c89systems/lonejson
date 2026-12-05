@@ -67,8 +67,10 @@ archive="$work/archive\\name"
 printf 'local archive fixture\n' > "$archive"
 digest=$(printf 'local archive fixture\n' | sha256sum | awk '{print $1}')
 [[ $(cpkt_cached_archive_sha256 "$archive") == "$digest" ]] || fail 'escaped filename changed digest'
-cpkt_restore_cached_archive "$archive" "$digest"
+[[ $(cpkt_select_cached_archive "$archive" "$digest") == "$archive" ]]
 [[ -f "$archive" ]] || fail 'valid escaped-path hit deleted'
+[[ $(cpkt_select_cached_archive "$work/renamed.tar.gz" "$digest") == "$archive" ]]
+[[ ! -e "$work/renamed.tar.gz" ]]
 printf 'toolchain discovery contract passed\n'
 
 # Overrides cannot borrow another checkout's generated state, including aliases.

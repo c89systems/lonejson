@@ -103,7 +103,7 @@ ensure_locked() {
   ready "$r" "$id" && return
   [[ -x "$cc" && -x "$cxx" && -f "$br/include/gmp.h" ]] || die 'Bootlin GCC plugin headers are incomplete'
   mkdir -p "$c/archives"
-  cpkt_restore_cached_archive "$archive" "$archive_sha256"
+  archive=$(cpkt_select_cached_archive "$archive" "$archive_sha256")
   if [[ ! -f "$archive" ]]; then
     rm -f "$archive"; dl="$archive.tmp.$$"
     install_cleanup_trap -f "$dl"

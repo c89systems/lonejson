@@ -14,6 +14,7 @@ for tree in "$src_tree" "$include_tree" "$lua_tree"; do
 done
 parent="$root/build/benchmark-reference"
 reference="$parent/$src_tree-$include_tree-$lua_tree/source"
+"$root/scripts/require_build_workspace.sh" "$reference"
 mkdir -p "$parent"
 if [[ ! -d "$reference" ]]; then
   staging=$(mktemp -d "$parent/prepare.XXXXXX")
@@ -29,8 +30,20 @@ if [[ ! -d "$reference" ]]; then
   mv "$staging/source" "$reference"
 fi
 # Keep the implementation immutable and use the current harness/build inputs.
-for directory in bench cmake scripts tests; do
+for directory in bench cmake scripts tests tools; do
+  if [[ ! -d "$root/$directory" ]]; then
+    rm -rf -- "$reference/$directory"
+    continue
+  fi
   mkdir -p "$reference/$directory"
+  find "$reference/$directory" -depth -mindepth 1 -print0 |
+    while IFS= read -r -d '' staged; do
+      current=$root/${staged#"$reference/"}
+      if [[ ! -e "$current" && ! -L "$current" ]] ||
+         [[ -d "$staged" && ! -d "$current" ]] || [[ ! -d "$staged" && -d "$current" ]]; then
+        rm -rf -- "$staged"
+      fi
+    done
   cp -Rp "$root/$directory/." "$reference/$directory/"
 done
 cp -p "$root/CMakeLists.txt" "$root/CMakePresets.json" "$root/Makefile" "$reference/"

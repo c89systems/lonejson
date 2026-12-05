@@ -157,8 +157,7 @@ if [[ $(uname -s):$(uname -m) == Linux:x86_64 ]]; then
   preflight_output="$(PATH="$fake_bin:/usr/bin:/bin" \
     CPKT_TOOLCHAIN_CACHE="$toolchain_cache" \
     LONEJSON_RELEASE_TARGETS=aarch64-linux-gnu \
-    LONEJSON_RELEASE_MATRIX_PREFLIGHT_ONLY=1 \
-    "$matrix_script_path")"
+    "$matrix_script_path" --preflight)"
   printf '%s\n' "$preflight_output" | grep -Fx 'target=x86_64-linux-gnu' >/dev/null
   printf '%s\n' "$preflight_output" | grep -Fx 'target=aarch64-linux-gnu' >/dev/null
   printf '%s\n' "$preflight_output" | grep -Fx 'Release matrix preflight completed successfully.' >/dev/null
@@ -209,7 +208,8 @@ done
 export TEST_MATRIX_EVENTS="$tmp_dir/matrix-events"
 unset LONEJSON_RELEASE_TARGETS
 printf retained >"$fixture/dist/retained.tar.gz"
-if ! PATH="$tmp_dir/recording-bin:$PATH" "$fixture/scripts/run_release_matrix.sh" >"$tmp_dir/matrix-output" 2>&1; then
+if ! PATH="$tmp_dir/recording-bin:$PATH" LONEJSON_RELEASE_MATRIX_PREFLIGHT_ONLY=1 \
+    "$fixture/scripts/run_release_matrix.sh" >"$tmp_dir/matrix-output" 2>&1; then
   cat "$tmp_dir/matrix-output" >&2; exit 1
 fi
 [[ $(cat "$fixture/dist/retained.tar.gz") == retained ]]
@@ -238,7 +238,7 @@ if ! PATH="$selected_bin" LONEJSON_RELEASE_TARGETS=aarch64-linux-gnu \
     "$fixture/scripts/run_release_matrix.sh" >"$tmp_dir/matrix-selected" 2>&1; then
   cat "$tmp_dir/matrix-selected" >&2; exit 1
 fi
-grep -Fx 'cmake --preset host -DLONEJSON_RELEASE_TARGETS=aarch64-linux-gnu' "$TEST_MATRIX_EVENTS" >/dev/null
+grep -Fx "cmake --preset host -DLONEJSON_RELEASE_TARGETS=aarch64-linux-gnu -DLONEJSON_CPKT_ROOT=$fixture/.cache/cpkt/x86_64-linux-gnu/root" "$TEST_MATRIX_EVENTS" >/dev/null
 [[ $(grep '^runtime ' "$TEST_MATRIX_EVENTS") == 'runtime aarch64-linux-gnu' ]]
 [[ $(grep '^cmake --build --preset package-archive-' "$TEST_MATRIX_EVENTS") == \
   'cmake --build --preset package-archive-aarch64-linux-gnu' ]]

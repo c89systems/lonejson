@@ -3,6 +3,9 @@
 set -euo pipefail
 
 repo_root="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
+preflight=0
+if [[ ${1:-} == --preflight ]]; then preflight=1; shift; fi
+[[ $# == 0 ]] || { printf 'usage: %s [--preflight]\n' "$0" >&2; exit 2; }
 
 require_command() {
     if ! command -v "$1" >/dev/null 2>&1; then
@@ -38,10 +41,10 @@ run_target() {
     if [[ "$target_id" != arm64-apple-darwin ]]; then
         "$repo_root/scripts/time_step.sh" "matrix/$preset/test" ctest --no-tests=error --preset "$preset" --output-on-failure
     fi
-    "$repo_root/scripts/time_step.sh" "matrix/$preset/package" cmake --build --preset "package-archive-$target_id"
     if [[ "$target_id" == arm64-apple-darwin ]]; then
-        ./scripts/smoke_darwin_release.sh "$preset"
-        cmake --build --preset "$preset" --target package-darwin-smoke-bundle
+        "$repo_root/scripts/time_step.sh" "matrix/$preset/package" cmake --build --preset "$preset" --target package-darwin-smoke-bundle
+    else
+        "$repo_root/scripts/time_step.sh" "matrix/$preset/package" cmake --build --preset "package-archive-$target_id"
     fi
 }
 
@@ -88,7 +91,7 @@ if [[ ";$targets;" != *";$host_target;"* ]]; then
     dependency_targets=("$host_target" "${dependency_targets[@]}")
 fi
 
-if [[ ${LONEJSON_RELEASE_MATRIX_PREFLIGHT_ONLY:-0} == 1 ]]; then
+if [[ $preflight == 1 ]]; then
     for target_id in "${dependency_targets[@]}"; do
         "$repo_root/scripts/cpkt-toolchains.sh" ensure "$target_id"
     done
@@ -99,7 +102,8 @@ fi
 for target_id in "${dependency_targets[@]}"; do
     "$repo_root/scripts/deps.sh" "$target_id"
 done
-cmake --preset host "-DLONEJSON_RELEASE_TARGETS=$targets"
+cmake --preset host "-DLONEJSON_RELEASE_TARGETS=$targets" \
+    "-DLONEJSON_CPKT_ROOT=$repo_root/.cache/cpkt/$host_target/root"
 for target_id in "${target_ids[@]}"; do
     if [[ "$target_id" == arm64-apple-darwin ]]; then
         darwin_tool_bin="$(dirname -- "$darwin_toolchain")"

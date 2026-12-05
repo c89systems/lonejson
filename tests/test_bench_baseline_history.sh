@@ -100,14 +100,16 @@ elif [[ -f "$repo_root/RELEASE_MANIFEST" ]]; then
   done
 fi
 
-missing_host_output=$(
+if missing_host_output=$(
   make --no-print-directory -C "$repo_root" bench-check \
     PERF_HOST_ID=missing-test-host \
     LUA="$lua_exec" \
     LUAROCKS="$luarocks_exec" 2>&1
-)
+); then
+  printf 'bench-check succeeded without a frozen host baseline\n' >&2; exit 1
+fi
 printf '%s\n' "$missing_host_output" | \
-  grep -F 'bench-check skipped: missing frozen benchmark baseline for host missing-test-host' >/dev/null
+  grep -F 'bench-check requires both frozen benchmark baselines for host missing-test-host' >/dev/null
 printf '%s\n' "$missing_host_output" | \
   grep -F 'perflogs/hosts/missing-test-host/baseline.json' >/dev/null
 printf '%s\n' "$missing_host_output" | \

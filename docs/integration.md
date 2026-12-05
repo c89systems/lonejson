@@ -80,7 +80,8 @@ target_link_libraries(app PRIVATE lonejson::lonejson lonejson::curl)
 ```
 
 That target defines `LONEJSON_WITH_CURL` for the consumer and links
-`CURL::libcurl`. With pkg-config, use `lonejson-curl`. Manual build systems may
+`CURL::libcurl`. The SDK requires curl 8.22.0 or newer through its CMake package
+config or through `lonejson-curl` with pkg-config. Manual build systems may
 define `LONEJSON_WITH_CURL` directly and must also provide curl headers and
 link libcurl. `lonejson_curl_upload_init()` sits on top of the public
 pull-style generator API and feeds libcurl through `CURLOPT_READFUNCTION`
@@ -123,7 +124,8 @@ target_link_libraries(app PRIVATE
 
 `lonejson::oidc` defines `LONEJSON_WITH_JWT` and `LONEJSON_WITH_OIDC`.
 `lonejson::openssl` defines `LONEJSON_WITH_OPENSSL` and links
-`OpenSSL::Crypto`. The pkg-config equivalents are `lonejson-jwt`,
+`OpenSSL::Crypto`. Its installed metadata requires OpenSSL 3.0 or newer. Use
+an OpenSSL CMake package config for CMake consumers. The pkg-config equivalents are `lonejson-jwt`,
 `lonejson-oidc`, and `lonejson-openssl`.
 
 The auth design is provider-backed. Parsing a JWT is never a trust decision:

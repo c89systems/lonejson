@@ -32,14 +32,16 @@ if [ "$repo_root" = "/" ]; then
 fi
 
 cleanup() {
-    if [ -n "$run_root" ] && [ -d "$run_root" ]; then
-        rm -rf -- "$run_root"
+    status=$?
+    if [[ -d "$run_root" ]]; then
+        if [[ $status == 0 ]]; then rm -rf -- "$run_root"
+        else printf 'Source reconstruction diagnostics retained at %s\n' "$run_root" >&2
+        fi
     fi
 }
 
-trap cleanup EXIT INT TERM
+trap cleanup EXIT
 
-rm -rf -- "$smoke_root"
 mkdir -p "$smoke_root"
 run_root="$(mktemp -d "$smoke_root/run.XXXXXX")"
 
@@ -53,8 +55,5 @@ fi
 
 printf '%s\n' 'test_release_from_source.sh: running host C and Lua tests from extracted source'
 make -C "$src_dir" build-host
-ctest --no-tests=error --test-dir "$src_dir/build/host" --output-on-failure -j 1 -LE host-policy
+(cd "$src_dir" && ctest --preset host)
 make -C "$src_dir" lua-test
-
-printf '%s\n' 'test_release_from_source.sh: building Lua release artifacts from extracted source'
-make -C "$src_dir" release-lua-artifacts

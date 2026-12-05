@@ -47,8 +47,6 @@ require_text './scripts/detect_native_target.sh'
 require_text './scripts/package.sh'
 require_text './scripts/package-verify.sh'
 require_text 'verify-release-privacy: package-verify'
-require_text './scripts/smoke_lua_src_rock.sh'
-require_text './scripts/smoke_lua_src_rock.sh "$(RELEASE_ROCK)" "$(LONEJSON_LUA_LIBDIR)" "$(LUA)" "$(LUAROCKS)"'
 require_text './scripts/run_release_matrix.sh'
 require_text 'ctest --preset fuzz'
 

@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Rationale: test-all must retain the required native Valgrind gate while
-# preserving an explicit skip only for optional TSan support.
+# TSan and Valgrind are required in native hardening.
 
 repo_root=$1
 
@@ -91,7 +90,10 @@ for phase in configure build test; do
   [[ $(wc -l <"$TSAN_GATE_EVENTS") == "$expected" ]]
 done
 : >"$TSAN_GATE_EVENTS"
-PATH="$work/bin:$PATH" make -s -C "$repo_root" tsan LONEJSON_HAVE_TSAN=0
+if PATH="$work/bin:$PATH" make -s -C "$repo_root" tsan LONEJSON_HAVE_TSAN=0 >"$work/unsupported" 2>&1; then
+  printf 'required TSan accepted an unsupported toolchain\n' >&2; exit 1
+fi
+grep -F 'ThreadSanitizer is required' "$work/unsupported" >/dev/null
 [[ ! -s "$TSAN_GATE_EVENTS" ]]
 if PATH="$work/bin:$PATH" make -s -C "$repo_root" tsan LONEJSON_HAVE_TSAN=invalid >"$work/invalid" 2>&1; then
   printf 'invalid TSan support setting supplied a skip\n' >&2; exit 1

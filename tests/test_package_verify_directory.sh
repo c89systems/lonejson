@@ -20,7 +20,7 @@ SH
 cat >"$fixture/scripts/verify_release_archives.sh" <<'SH'
 #!/usr/bin/env bash
 set -euo pipefail
-[[ $# == 4 && $4 == "$EXPECTED_PAYLOAD" ]]
+[[ $# == 5 && $4 == "$EXPECTED_PAYLOAD" && $5 == "$EXPECTED_SCOPE" ]]
 [[ "$LONEJSON_RELEASE_TARGETS" == "$EXPECTED_TARGETS" ]]
 printf 'consumers\n' >>"$VERIFY_EVENTS"
 SH

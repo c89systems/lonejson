@@ -7,7 +7,9 @@ trap 'rm -rf -- "$work"' EXIT
 plan=$(make --no-print-directory -C "$repo_root" -n fuzz)
 grep -F 'cmake --build --preset fuzz --target lonejson_fuzz_targets' <<<"$plan" >/dev/null
 grep -F 'ctest --preset fuzz' <<<"$plan" >/dev/null
-grep -F 'make lua-fuzz' <<<"$plan" >/dev/null
+if grep -F 'make lua-fuzz' <<<"$plan"; then
+  printf 'AFL gate must leave Lua fuzz coverage with its own CTest suite\n' >&2; exit 1
+fi
 plan=$(make --no-print-directory -C "$repo_root" -n fuzz-smoke)
 grep -F 'LONEJSON_FUZZ_EXECUTIONS=1000' <<<"$plan" >/dev/null
 # The Make surface is portable; the real AFL collection is native Linux x86_64.
