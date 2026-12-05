@@ -8254,6 +8254,9 @@ lonejson_status lonejson_m2m_signup_complete(
 
 #ifdef LONEJSON_WITH_CURL
 #include <curl/curl.h>
+#if LIBCURL_VERSION_NUM < 0x071305
+#error "LONEJSON_WITH_CURL requires libcurl 7.19.5 or newer"
+#endif
 
 /** Curl response parse adapter state for incremental `CURLOPT_WRITEFUNCTION`
  * parsing. Initialize all curl adapter storage to zero before its first use

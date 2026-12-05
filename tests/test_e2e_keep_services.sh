@@ -9,7 +9,7 @@ cp "$repo_root/scripts/test-e2e.sh" "$work/repo/scripts/"
 cat >"$work/repo/scripts/devenv.sh" <<'SH'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >>"$E2E_EVENTS"
-[[ "$1" != up || "${E2E_UP_FAIL:-0}" != 1 ]]
+[[ "$1" != up-owned || "${E2E_UP_FAIL:-0}" != 1 ]]
 SH
 cat >"$work/bin/make" <<'SH'
 #!/usr/bin/env bash
@@ -23,10 +23,11 @@ printf 'ctest:%s\n' "$*" >>"$E2E_EVENTS"
 SH
 chmod +x "$work/repo/scripts/devenv.sh" "$work/bin/"*
 export PATH="$work/bin:$PATH" E2E_EVENTS="$work/events"
+export LONEJSON_E2E_SERVICES_READY=0
 for keep in 0 1; do
   : >"$E2E_EVENTS"
   LONEJSON_E2E_KEEP_DEVSERVICES="$keep" "$work/repo/scripts/test-e2e.sh"
-  [[ $(grep -cx up "$E2E_EVENTS") == 1 ]]
+  [[ $(grep -cx up-owned "$E2E_EVENTS") == 1 ]]
   grep -Fx 'make:--no-print-directory e2e-build' "$E2E_EVENTS"
   grep -Fx 'ctest:--preset e2e' "$E2E_EVENTS"
   if [[ "$keep" == 0 ]]; then [[ $(tail -n 1 "$E2E_EVENTS") == reset ]];
@@ -37,11 +38,25 @@ for keep in 0 1; do
         "$work/repo/scripts/test-e2e.sh" >"$work/failure" 2>&1; then
       printf 'e2e swallowed a startup, build, or CTest failure\n' >&2; exit 1
     fi
-    grep -Fx ps "$E2E_EVENTS"
-    grep -Fx 'logs --tail 120' "$E2E_EVENTS"
+    if [[ "$failure" != E2E_UP_FAIL ]]; then
+      grep -Fx ps "$E2E_EVENTS"
+      grep -Fx 'logs --tail 120' "$E2E_EVENTS"
+    else
+      ! grep -Fx ps "$E2E_EVENTS"
+    fi
     if [[ "$keep" == 0 && "$failure" != E2E_UP_FAIL ]]; then
       [[ $(tail -n 1 "$E2E_EVENTS") == down ]]
     else ! grep -Ex 'down|reset' "$E2E_EVENTS"; fi
     if [[ "$failure" != E2E_TEST_FAIL ]]; then ! grep -F 'ctest:' "$E2E_EVENTS"; fi
   done
 done
+expect_build_and_test_only() {
+  printf 'make:--no-print-directory e2e-build\nctest:--preset e2e -R ^lonejson_%s_e2e_tests$\n' "$1" |
+    diff -u - "$E2E_EVENTS"
+}
+: >"$E2E_EVENTS"
+LONEJSON_E2E_SERVICES_READY=1 "$work/repo/scripts/test-e2e.sh" curl
+expect_build_and_test_only curl
+: >"$E2E_EVENTS"
+"$work/repo/scripts/test-e2e.sh" m2m
+expect_build_and_test_only m2m

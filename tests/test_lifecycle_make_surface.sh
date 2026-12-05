@@ -19,7 +19,7 @@ require_text 'make dev-ps                 Show the checkout-specific Podman pod 
 require_text 'lua-env: lua-rock'
 require_text 'lua-target-runner: deps-host'
 require_text 'lua-host-runtime: lua-rock'
-require_text 'lua-bench-prerequisite: $(LUA_BENCH_PREPARE)'
+require_text 'lua-bench-prerequisite: lua-host-runtime'
 require_text 'scripts/run_lua_benchmark.sh'
 require_text '@$(LUAROCKS) path --tree "$(LUA_ROCK_TREE)"'
 require_text 'dev-ps:'
@@ -47,14 +47,18 @@ require_text './scripts/detect_native_target.sh'
 require_text './scripts/package.sh'
 require_text './scripts/package-verify.sh'
 require_text 'verify-release-privacy: package-verify'
-require_text './scripts/smoke_lua_src_rock.sh'
-require_text './scripts/smoke_lua_src_rock.sh "$(RELEASE_ROCK)" "$(LONEJSON_LUA_LIBDIR)" "$(LUA)" "$(LUAROCKS)"'
 require_text './scripts/run_release_matrix.sh'
 require_text 'ctest --preset fuzz'
 
 for target in bench-freeze-baseline lua-bench-freeze-baseline; do
   make --no-print-directory -C "$repo_root" -n "$target" | grep -F './scripts/benchmark.sh freeze' >/dev/null
 done
+
+linux_lua_runners=$(make --no-print-directory -C "$repo_root" -n \
+  LONEJSON_HOST_OS=Linux LUA_TEST_PRESET=debug-curl lua-test lua-bench-prerequisite)
+grep -Fx 'cmake --build --preset debug-curl --target lonejson_lua_target_runner' <<<"$linux_lua_runners" >/dev/null
+grep -Fx 'cmake --build --preset host-curl --target lonejson_lua_target_runner' <<<"$linux_lua_runners" >/dev/null
+
 if grep -F './scripts/run_afl_fuzz.sh' "$makefile" >/dev/null; then
   printf 'fuzz must route through scripts/fuzz.sh\n' >&2
   exit 1

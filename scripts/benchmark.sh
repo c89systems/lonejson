@@ -11,16 +11,43 @@ if [[ ${1:-} != --bounded ]]; then
   exit 1
 fi
 shift
-action=${1:?usage: benchmark.sh run|check|compare|freeze SOURCE OUTPUT [REFERENCE_SOURCE]}
+action=${1:?usage: benchmark.sh run|check|compare|freeze SOURCE OUTPUT [REFERENCE_SOURCE], or check-inputs SOURCE}
 root=${2:?source required}
-out=${3:?output directory required}
 reference=${4:-}
-case "$action" in run|check|compare|freeze) ;; *) exit 2;; esac
+case "$action" in run|check|compare|freeze|check-inputs) ;; *) exit 2;; esac
 [[ "$action" != compare || -n "$reference" ]] || exit 2
 root=$(cd "$root" && pwd -P)
+export LONEJSON_BENCH_HOST_ID=${LONEJSON_BENCH_HOST_ID:-$("$root/scripts/bench_host_id.sh")}
+baseline_root="$root/perflogs/hosts/$LONEJSON_BENCH_HOST_ID"
+
+check_inputs() {
+  local reference_args=()
+  if [[ ! -f "$baseline_root/baseline.json" || ! -f "$baseline_root/lua/baseline.json" ]]; then
+    printf 'bench-check requires both frozen benchmark baselines for host %s\n' "$LONEJSON_BENCH_HOST_ID" >&2
+    printf "  C baseline: %s\n  Lua baseline: %s\n" "$baseline_root/baseline.json" "$baseline_root/lua/baseline.json" >&2
+    exit 1
+  fi
+  if [[ -z "$reference" ]]; then
+    if [[ ${LONEJSON_BENCH_RECONSTRUCT_REFERENCE:-0} != 1 ]]; then
+      printf 'Set LONEJSON_BENCH_RECONSTRUCT_REFERENCE=1 to authorize reconstructing the benchmark reference under build/.\n' >&2
+      exit 1
+    fi
+    reference_args+=("-DREFERENCE_REPOSITORY=$root")
+  fi
+  cmake "-DPOLICY_HEADER=$root/bench/lonejson_measure.h" \
+    "-DC_BASELINE=$baseline_root/baseline.json" "-DLUA_BASELINE=$baseline_root/lua/baseline.json" \
+    "${reference_args[@]}" "$@" -P "$root/cmake/check_benchmark_baselines.cmake"
+}
+
+if [[ "$action" == check-inputs ]]; then
+  [[ $# == 2 ]] || exit 2
+  check_inputs
+  exit
+fi
+
+out=${3:?output directory required}
 mkdir -p "$out"
 out=$(mktemp -d "$(cd "$out" && pwd -P)/run.XXXXXX")
-export LONEJSON_BENCH_HOST_ID=${LONEJSON_BENCH_HOST_ID:-$("$root/scripts/bench_host_id.sh")}
 engine="$root/build/host/lonejson_bench"
 rounds=$(awk '/^#define BENCH_PROCESS_COUNT / {gsub(/u/, "", $3); print $3}' "$root/bench/lonejson_measure.h")
 [[ "$rounds" =~ ^[1-9][0-9]*$ ]] || exit 1
@@ -30,23 +57,13 @@ variants=(candidate)
 reference_src_tree=unversioned
 reference_include_tree=unversioned
 reference_lua_tree=unversioned
-baseline_root="$root/perflogs/hosts/$LONEJSON_BENCH_HOST_ID"
 if [[ "$action" == freeze ]]; then
   [[ $(git -C "$root" rev-parse --show-toplevel 2>/dev/null || true) == "$root" && -z $(git -C "$root" status --porcelain) ]] || {
     printf 'baseline freezing requires a clean, committed Git checkout\n' >&2; exit 1;
   }
 fi
 if [[ "$action" == check ]]; then
-  if [[ ! -f "$baseline_root/baseline.json" || ! -f "$baseline_root/lua/baseline.json" ]]; then
-    printf 'bench-check skipped: missing frozen benchmark baseline for host %s\n' "$LONEJSON_BENCH_HOST_ID" >&2
-    printf "  C baseline: %s\n  Lua baseline: %s\n" "$baseline_root/baseline.json" "$baseline_root/lua/baseline.json" >&2
-    exit 0
-  fi
-  preflight=$(cmake "-DPOLICY_HEADER=$root/bench/lonejson_measure.h" \
-    "-DC_BASELINE=$baseline_root/baseline.json" "-DLUA_BASELINE=$baseline_root/lua/baseline.json" \
-    "-DREFERENCE_INFO_DIR=$out/reference-info" \
-    -P "$root/cmake/check_benchmark_baselines.cmake")
-  printf '%s\n' "$preflight"
+  check_inputs "-DREFERENCE_INFO_DIR=$out/reference-info"
   LONEJSON_BENCH_REFERENCE_REVISION=$(< "$out/reference-info/source_revision")
   reference_src_tree=$(< "$out/reference-info/source_src_tree")
   reference_include_tree=$(< "$out/reference-info/source_include_tree")

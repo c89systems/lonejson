@@ -194,7 +194,7 @@ install_host_mig_locked() {
 
   archive_dir="${resolved_cache}/archives"; archive="$archive_dir/$archive_name"
   mkdir -p "$archive_dir" "${resolved_cache}/roots"
-  cpkt_restore_cached_archive "$archive" "$sha256"
+  archive=$(cpkt_select_cached_archive "$archive" "$sha256")
   if [[ ! -f "$archive" ]]; then
     tmp="$archive.tmp.$$"; install_cleanup_trap "$tmp" -f
     download_file "https://codeload.github.com/PureDarwin/PureDarwin/tar.gz/$revision" "$tmp"
@@ -249,7 +249,7 @@ install_bootlin_locked() {
   if bootlin_ready "$root" "$prefix" "$root/$sysroot_rel"; then return; fi
   archive_dir="${resolved_cache}/archives"; archive="$archive_dir/$name.tar.xz"
   mkdir -p "$archive_dir" "${resolved_cache}/roots"
-  cpkt_restore_cached_archive "$archive" "$sha256"
+  archive=$(cpkt_select_cached_archive "$archive" "$sha256")
   if [[ ! -f "$archive" ]]; then
     tmp="$archive.tmp.$$"; install_cleanup_trap "$tmp" -f
     download_file "https://toolchains.bootlin.com/downloads/releases/toolchains/$arch/tarballs/$name.tar.xz" "$tmp"

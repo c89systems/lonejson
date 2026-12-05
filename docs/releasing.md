@@ -7,9 +7,17 @@ and toolchains.
 
 ## Maintainer workflow
 
-Implement and verify on one development branch. `make prerelease` runs the
+Implement and verify on one development branch. Compare the candidate with the
+last released tag, update the affected public documentation, and review the
+development branch against the local default branch before squashing.
+`make prerelease` runs the
 native debug/Lua, sanitizer, Valgrind, deterministic e2e and fuzz
 gates, then builds and verifies the binary release matrix incrementally.
+Linux Lua runtime tests use the target-built runner linked against Lua 5.5.1
+from the selected cpkt SDK. `make release-matrix-preflight` checks the packaging
+and artifact-verification tools and prepares the selected toolchains. This
+includes host MIG for an explicit Darwin selection with local osxcross. CMake
+checks the tools used for fixture generation when it configures the build.
 Use `make prerelease-hardening` to add the full C and Lua benchmark comparison
 against the frozen host references. Normal prerelease and release do not run
 these long performance benchmarks; release retains its quick baseline preflight.
@@ -34,19 +42,30 @@ baselines stop the release before cleanup. A read-only compatibility check also
 rejects references from an older measurement method or incompatible sampling
 policy before any cleanup or build. `release` then cleans generated state, runs
 native checks, builds the target matrix and reconstructs the source archive.
-It verifies the complete upload inventory in one pass. The extracted source runs host C
-and Lua tests and builds its Lua release artifacts.
+It verifies the complete upload inventory, including an offline install of the
+checksum-listed source rock. The extracted source runs host C and Lua tests.
+The matrix produces the Lua release artifacts once.
 
 Keep remote branch/tag refs unchanged until the clean local gate passes. Hosted
 CI is diagnostic. The final gate requires local osxcross before cleanup and
 verifies both the Darwin SDK and smoke ZIP. A failed release stops for repair
 in a separately authorized iteration.
 
+Before publishing, recheck the signed local commit and its lightweight tag,
+the expected remote default-branch commit, and remote tag absence. Push only
+the verified default branch and release tag refs. Use `gh release create` with
+`--repo github.com/c89systems/lonejson` and `--verify-tag`. Pass the manifest and
+exactly the payloads it lists. Afterward, read back the remote tag and compare
+the published asset names, uploaded state, byte sizes, and SHA-256 digests with
+the verified local files, including the manifest. Reuse those same bytes for
+transient upload retries.
+
 ## Products and verification scope
 
 The release produces:
 
 - Per-target C SDK archives, `liblonejson-<version>-<target-id>.tar.gz`.
+- The Apple Silicon smoke bundle, `liblonejson-<version>-arm64-apple-darwin-smoke-test.zip`.
 - A source archive, `lonejson-<version>.tar.gz`, excluding generated output and
   local stash material.
 - A compressed standalone header, `lonejson-<version>.h.gz`.
@@ -113,12 +132,14 @@ paths, instrumentation and private downstream linkage cannot enter uploads.
 
 `make package-source-smoke` (alias `release-source-smoke`) reconstructs source
 independently of binary products and does not generate a full upload manifest.
-Linux source-rock validation installs the current public SDK under
-`build/lua-sdk`, compiles against installed headers and uses the target Lua runner.
+Package verification compiles and runs a consumer of the shipped compressed
+header. Source-rock validation compiles against the relocated native SDK from
+the archive and uses the target Lua runner. A selected matrix without a native
+SDK archive prepares its native fixture through CMake install.
 Lua products share one rockspec with the release's HTTPS source URL and extracted
 directory; the source rock embeds that rockspec and archive for offline installs.
-Empty/local URLs fail verification. Staging is reused under `build/`, but each
-`release-lua-artifacts` invocation verifies against a freshly prepared SDK.
+The embedded files must match the standalone payloads byte for byte.
+Empty/local URLs fail verification. Staging is reused under `build/`.
 
 Packaging validates physical workspace ownership before cleanup and rejects a
 symlinked default `dist/`. Explicit destinations retain ownership markers.

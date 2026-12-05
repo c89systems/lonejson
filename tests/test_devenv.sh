@@ -98,11 +98,26 @@ mkdir -p "$3"
 SH
 cat >"$tmp_dir/bin/curl" <<'SH'
 #!/usr/bin/env bash
+if [[ ${*: -1} == */ingest ]]; then
+  printf 'ingest attempt\n' >>"$PODMAN_TEST_LOG"
+  [[ $(grep -c '^ingest attempt$' "$PODMAN_TEST_LOG") -gt 1 ]]
+  exit
+fi
 exit 0
 SH
 chmod +x "$first/scripts/ensure_test_certs.sh" "$first/scripts/ensure_large_fixtures.sh" "$tmp_dir/bin/curl"
 trap 'rm -rf "$tmp_dir"' EXIT
-LUA=/bin/true "$first/scripts/devenv.sh" up >"$tmp_dir/startup"
+for state in 0 125; do
+  : >"$PODMAN_TEST_LOG"
+  cp "$first_manifest" "$tmp_dir/saved"
+  if PODMAN_TEST_EXISTS_STATUS=$state LUA=/bin/true "$first/scripts/devenv.sh" up-owned >"$tmp_dir/owned" 2>&1; then
+    printf 'automatic e2e startup accepted an existing pod or a failed engine query\n' >&2; exit 1
+  fi
+  cmp "$tmp_dir/saved" "$first_manifest"
+  [[ ! -s "$PODMAN_TEST_LOG" ]]
+done
+LUA=/bin/true "$first/scripts/devenv.sh" up-owned >"$tmp_dir/startup"
+[[ $(grep -c '^ingest attempt$' "$PODMAN_TEST_LOG") == 2 ]]
 timeout 5 "$first/scripts/devenv.sh" down
 grep -F 'kube play --network pasta' "$PODMAN_TEST_LOG" >/dev/null
 for keep in 0 1; do

@@ -38,13 +38,13 @@ CROSS_RELEASE_PRESETS := \
 	armhf-linux-musl-release
 LUA ?= $(shell ./scripts/resolve_lua55.sh 2>/dev/null)
 LUAROCKS ?= luarocks
+LUA_TEST_PRESET ?= host-curl
 LONEJSON_HOST_OS ?= $(shell uname -s)
 ifeq ($(LONEJSON_HOST_OS),Linux)
-LUA_BENCH_BUILD_DIR := $(CURDIR)/build/host-curl
-LUA_BENCH_PREPARE := lua-target-runner
+LUA_BENCH_PRESET := host-curl
+LUA_BENCH_BUILD_DIR := $(CURDIR)/build/$(LUA_BENCH_PRESET)
 else
 LUA_BENCH_BUILD_DIR := $(CURDIR)/build/$(HOST_PRESET)
-LUA_BENCH_PREPARE := lua-host-runtime
 endif
 LUA_BENCH_RUN = LUA="$(LUA)" LUAROCKS="$(LUAROCKS)" LUA_ROCK_TREE="$(CURDIR)/$(LUA_ROCK_TREE)" LONEJSON_LUA_BENCH_LIBDIR="$(LONEJSON_LUA_BENCH_LIBDIR)" "$(CURDIR)/scripts/run_lua_benchmark.sh" "$(CURDIR)" "$(LUA_BENCH_BUILD_DIR)"
 GENERATED_FIXTURE_DIR := $(CURDIR)/build/generated/fixtures
@@ -169,6 +169,7 @@ SLICE_CTEST_INCLUDE := ^lonejson_(tests|value_visitor_stream_tests|map_cache_no_
 	lua-bench-gate \
 	bench \
 	bench-check \
+	bench-check-preflight \
 	bench-freeze-baseline \
 	bench-compare \
 	bench-baseline-history \
@@ -233,6 +234,7 @@ help:
 		'make finalize-slice         Format and run incremental core, ABI/header, and Lua checks before committing a slice.' \
 		'make abi-check              Check header/SONAME ABI and report coordinated downstream upgrades when the ABI changes.' \
 		'make build                  Configure and build the full debug tree (tests and standalone examples, excluding lua-* and curl-examples).' \
+		'make editor-check           Verify normal clangd discovery and diagnostics for the public header and implementation.' \
 		'make build-debug            Alias for make build.' \
 		'make build-host             Configure and build the host-native release preset.' \
 		'make build-release          Configure and build the full shipped release test matrix.' \
@@ -256,6 +258,7 @@ help:
 		'make release-pipeline       Internal native proof used by prerelease and release.' \
 		'make release-matrix         Build host release tests, then package, checksum, and verify every release target without cleaning first.' \
 		'make release-matrix-build   Internal binary producer shared by rehearsal and final release.' \
+		'make release-matrix-preflight Prepare and check the tools for the selected release matrix.' \
 		'make package-binary-checksums Write the binary rehearsal manifest under build/.' \
 		'make package-version-check Check that a package version can be written from this checkout.' \
 		'make release                Clean generated state, run release checks, and verify the complete artifact set.' \
@@ -275,6 +278,7 @@ help:
 		'make lua-bench-gate         Run the complete C/Lua benchmark gates.' \
 		'make bench                  Measure all C/Lua workloads within five minutes total.' \
 		'make bench-check            Run complete C/Lua gates within five minutes, retaining raw results.' \
+		'make bench-check-preflight  Verify the benchmark inputs for this host.' \
 		'make bench-freeze-baseline  Measure and freeze the C/Lua baseline pair after precision checks.' \
 		'make bench-compare          Run the complete C/Lua benchmark comparison.' \
 		'make bench-baseline-history Compare frozen C/Lua benchmark baselines across git history.' \
@@ -294,8 +298,8 @@ help:
 		'make asan                   Build and run the ASan/UBSan preset.' \
 		'make tsan                   Build the TSan preset and run the pure-C CTest subset that does not depend on external unsanitized runtimes.' \
 		'make valgrind               Run the native x86_64 debug CTest suite under Valgrind Memcheck.' \
-		'make fuzz-smoke             Build all AFL++ targets, run a fixed-seed 1000-execution pass for each, and run Lua binding fuzz smoke.' \
-		'make fuzz                   Build all AFL++ targets, run a seeded 30s pass for each and run Lua binding fuzz smoke; missing large synthetic seeds are regenerated automatically.' \
+		'make fuzz-smoke             Build all AFL++ targets and run a fixed-seed 1000-execution pass for each.' \
+		'make fuzz                   Build all AFL++ targets and run a seeded 30s pass for each; missing large synthetic seeds are regenerated automatically.' \
 		'make fuzz-long              Run the same fuzz targets with a several-minute soak per target.' \
 		'make stack-usage            Build with compiler stack-usage reporting and print the report.' \
 		'make format                 Run clang-format over the C sources.' \
@@ -357,6 +361,10 @@ build: deps-host
 
 build-debug: build
 
+.PHONY: editor-check
+editor-check: build
+	ctest --test-dir build/$(DEBUG_PRESET) --no-tests=error --stop-on-failure --output-on-failure -j 1 -L '^editor$$'
+
 build-host: deps-host
 	./scripts/build.sh $(HOST_PRESET)
 
@@ -387,11 +395,7 @@ $(RELEASE_ROCKSPEC): Makefile lonejson.rockspec.in scripts/render_release_rocksp
 $(RELEASE_ROCK): $(RELEASE_LUA_SOURCE_TARBALL) $(RELEASE_ROCKSPEC) scripts/package_lua_src_rock.sh
 	./scripts/package_lua_src_rock.sh "$(RELEASE_ROCK)" "$(RELEASE_ROCKSPEC)" "$(RELEASE_LUA_SOURCE_TARBALL)"
 
-release-lua-artifacts: $(RELEASE_ROCKSPEC) $(RELEASE_LUA_SOURCE_TARBALL) $(RELEASE_ROCK) toolchains-host
-	cmake --preset $(DEBUG_PRESET) $(LONEJSON_CMAKE_RELEASE_ARGS)
-	cmake --build --preset $(DEBUG_PRESET) --target lonejson_shared lonejson_static
-	cmake --install "build/$(DEBUG_PRESET)" --prefix "$(CURDIR)/build/lua-sdk"
-	./scripts/smoke_lua_src_rock.sh "$(RELEASE_ROCK)" "$(LONEJSON_LUA_LIBDIR)" "$(LUA)" "$(LUAROCKS)"
+release-lua-artifacts: $(RELEASE_ROCKSPEC) $(RELEASE_LUA_SOURCE_TARBALL) $(RELEASE_ROCK)
 
 package:
 	./scripts/package.sh
@@ -454,7 +458,7 @@ release-baseline-check:
 prerelease-live:
 	@printf '%s\n' 'No live prerelease checks are defined; use make prerelease for local proof.' >&2; exit 1
 
-prerelease-hardening: prerelease
+prerelease-hardening: bench-check-preflight prerelease
 	+$(TIME_STEP) hardening/bench-check $(MAKE) bench-check
 
 release-pipeline:
@@ -477,6 +481,10 @@ release-matrix:
 
 release-matrix-build: package-version-check
 	./scripts/run_release_matrix.sh
+
+.PHONY: release-matrix-preflight
+release-matrix-preflight:
+	./scripts/run_release_matrix.sh --preflight
 
 package-version-check:
 	@test ! -L "$(DIST_DIR)" || { printf '%s\n' 'Refusing a symlinked artifact directory.' >&2; exit 1; }
@@ -510,6 +518,9 @@ bench:
 bench-check:
 	LONEJSON_BENCH_HOST_ID="$(PERF_HOST_ID)" ./scripts/benchmark.sh check "$(CURDIR)" "$(CURDIR)/build/bench-check.$$(date +%s)"
 
+bench-check-preflight:
+	LONEJSON_BENCH_HOST_ID="$(PERF_HOST_ID)" ./scripts/benchmark.sh check-inputs "$(CURDIR)"
+
 bench-freeze-baseline:
 	LONEJSON_BENCH_HOST_ID="$(PERF_HOST_ID)" ./scripts/benchmark.sh freeze "$(CURDIR)" "$(CURDIR)/build/benchmark"
 
@@ -520,13 +531,13 @@ bench-baseline-history:
 	$(LUA_BENCH_RUN) scripts/bench_baseline_history.lua --repo "$(CURDIR)" --host-id "$(PERF_HOST_ID)"
 
 ifeq ($(LONEJSON_HOST_OS):$(shell uname -m),Linux:x86_64)
-test test-host test-host-curl: toolchains-aflpp
+test: toolchains-aflpp
 endif
 
 test: build
 	./scripts/test.sh $(DEBUG_PRESET)
 ifeq ($(LONEJSON_HOST_OS),Linux)
-	$(MAKE) lua-test
+	$(MAKE) lua-test LUA_TEST_PRESET=debug-curl
 endif
 
 test-debug: test
@@ -547,7 +558,7 @@ test-cross: cross-test
 cross-sanitizers: deps-cross
 	./scripts/run_cross_sanitizer_matrix.sh
 
-test-all:
+test-all: bench-check-preflight
 	+$(TIME_STEP) test $(MAKE) test
 	+$(TIME_STEP) test-host $(MAKE) test-host
 	+$(TIME_STEP) test-host-curl $(MAKE) test-host-curl
@@ -587,8 +598,8 @@ endif
 	set -e; export TMPDIR="$(CURDIR)/build/luarocks-native/tool-tmp"; CFLAGS="$${CFLAGS:+$$CFLAGS }$(LUA_ROCK_EXTRA_CFLAGS)" LONEJSON_LIBDIR="$(LONEJSON_LUA_LIBDIR)" "$(LUAROCKS)" make --tree "$(LUA_ROCK_TREE)" "$(LUA_ROCKSPEC)"; rm -rf $(LUA_ROCK_BUILD_BYPRODUCTS)
 
 lua-target-runner: deps-host
-	bundle_root="$$(./scripts/detect_cpkt_bundle.sh)" && cmake --preset host-curl -D LONEJSON_CPKT_ROOT="$$bundle_root" $(LONEJSON_CMAKE_RELEASE_ARGS)
-	cmake --build --preset host-curl --target lonejson_lua_target_runner
+	bundle_root="$$(./scripts/detect_cpkt_bundle.sh)" && cmake --preset $(LUA_TEST_PRESET) -D LONEJSON_CPKT_ROOT="$$bundle_root" $(LONEJSON_CMAKE_RELEASE_ARGS)
+	cmake --build --preset $(LUA_TEST_PRESET) --target lonejson_lua_target_runner
 
 lua-host-runtime: lua-rock
 	cmake --preset $(HOST_PRESET) $(LONEJSON_CMAKE_RELEASE_ARGS)
@@ -596,21 +607,24 @@ lua-host-runtime: lua-rock
 
 ifeq ($(LONEJSON_HOST_OS),Linux)
 lua-test: lua-target-runner
-	ctest --preset host-curl -R '^lonejson_lua_(target|fuzz)_tests$$'
+	ctest --preset $(LUA_TEST_PRESET) -R '^lonejson_lua_(target|fuzz)_tests$$'
 
 lua-fuzz: lua-target-runner
-	ctest --preset host-curl -R '^lonejson_lua_fuzz_tests$$'
+	ctest --preset $(LUA_TEST_PRESET) -R '^lonejson_lua_fuzz_tests$$'
+
+lua-bench-prerequisite:
+	$(MAKE) lua-target-runner LUA_TEST_PRESET=$(LUA_BENCH_PRESET)
 else
 lua-test: toolchains-host
 	cmake --preset $(DEBUG_PRESET) $(LONEJSON_CMAKE_RELEASE_ARGS)
-	LUA="$(LUA)" LUAROCKS="$(LUAROCKS)" LONEJSON_LIBDIR="$(LONEJSON_LUA_LIBDIR)" ctest --preset $(DEBUG_PRESET) -R '^lonejson_lua_(native|schema_cache|encode_stats)_tests$$'
+	LUA="$(LUA)" LUAROCKS="$(LUAROCKS)" LONEJSON_LIBDIR="$(LONEJSON_LUA_LIBDIR)" ctest --preset $(DEBUG_PRESET) -R '^lonejson_lua_(native|native_fuzz|schema_cache|encode_stats)_tests$$'
 
 lua-fuzz: toolchains-host
 	cmake --preset $(DEBUG_PRESET) $(LONEJSON_CMAKE_RELEASE_ARGS)
 	LUA="$(LUA)" LUAROCKS="$(LUAROCKS)" LONEJSON_LIBDIR="$(LONEJSON_LUA_LIBDIR)" ctest --preset $(DEBUG_PRESET) -R '^lonejson_lua_native_fuzz_tests$$'
-endif
 
-lua-bench-prerequisite: $(LUA_BENCH_PREPARE)
+lua-bench-prerequisite: lua-host-runtime
+endif
 
 # C and Lua always share one invocation, one policy and one total deadline.
 lua-bench: bench
@@ -629,8 +643,8 @@ tsan:
 	fi; \
 	case "$$support" in 0|1) ;; *) printf '%s\n' 'LONEJSON_HAVE_TSAN must be 0, 1, or empty for automatic detection' >&2; exit 1 ;; esac; \
 	if [ "$$support" != "1" ]; then \
-		printf '%s\n' 'Skipping tsan: unsupported toolchain'; \
-		exit 0; \
+		printf '%s\n' 'ThreadSanitizer is required for this gate. Prepare a supported native toolchain.' >&2; \
+		exit 1; \
 	fi; \
 	target_id="$$(./scripts/detect_native_target.sh)"; \
 	./scripts/cpkt-toolchains.sh ensure "$$target_id" >/dev/null; \
@@ -642,13 +656,12 @@ valgrind: deps-host
 	@command -v valgrind >/dev/null 2>&1 || { printf '%s\n' 'Valgrind is required for the native memory-check gate' >&2; exit 1; }
 	bundle_root="$$(./scripts/detect_cpkt_bundle.sh)" && cmake --preset $(VALGRIND_PRESET) -D LONEJSON_CPKT_ROOT="$$bundle_root" $(LONEJSON_CMAKE_RELEASE_ARGS)
 	cmake --build --preset $(VALGRIND_PRESET) --target lonejson_tests lonejson_curl_rewind_tests lonejson_lua_target_runner lonejson_bench
-	cd build/$(VALGRIND_PRESET) && ctest --no-tests=error -j 1 -T MemCheck --overwrite "MemoryCheckCommandOptions=--leak-check=full --track-origins=yes --keep-debuginfo=yes --num-callers=30 --error-exitcode=86 --quiet" -R '^lonejson_(tests|curl_rewind_tests|lua_target_tests|bench_ownership_.*_tests)$$' --output-on-failure
+	cd build/$(VALGRIND_PRESET) && ctest --no-tests=error --stop-on-failure -j 1 -T MemCheck --overwrite "MemoryCheckCommandOptions=--leak-check=full --track-origins=yes --keep-debuginfo=yes --num-callers=30 --error-exitcode=86 --quiet" -R '^lonejson_(tests|curl_rewind_tests|lua_target_tests|lua_fuzz_tests|bench_ownership_.*_tests)$$' --output-on-failure
 
 fuzz: deps-host toolchains-aflpp
 	bundle_root="$$(./scripts/detect_cpkt_bundle.sh)" && cmake --preset $(FUZZ_PRESET) -D LONEJSON_CPKT_ROOT="$$bundle_root" -D LONEJSON_FUZZ_SECONDS="$(FUZZ_TIME)" $(LONEJSON_CMAKE_RELEASE_ARGS)
 	cmake --build --preset $(FUZZ_PRESET) --target lonejson_fuzz_targets
 	ctest --preset fuzz
-	$(MAKE) lua-fuzz
 
 fuzz-long:
 	$(MAKE) fuzz FUZZ_TIME=$(FUZZ_LONG_TIME)
@@ -760,28 +773,21 @@ dev-logs:
 curl-examples: deps-host
 	./scripts/build_curl_examples.sh
 
-e2e-build: curl-examples
-	cmake --build --preset host-curl --target lonejson_oidc_fixture_server lonejson_m2m_fixture_server lonejson_curl_rewind_e2e
+e2e-build: deps-host
+	bundle_root="$$(./scripts/detect_cpkt_bundle.sh)" && cmake --preset debug-curl -D LONEJSON_CPKT_ROOT="$$bundle_root" $(LONEJSON_CMAKE_RELEASE_ARGS)
+	cmake --build --preset debug-curl --target example_curl_get example_curl_put lonejson_oidc_fixture_server lonejson_m2m_fixture_server lonejson_curl_rewind_e2e lonejson_debug_worker_stack_tests
 
-ifeq ($(LONEJSON_E2E_SERVICES_READY),1)
-test-curl-e2e: e2e-build
-else
-test-curl-e2e: dev-up e2e-build
-endif
-	ctest --preset e2e -R '^lonejson_curl_e2e_tests$$'
+test-curl-e2e:
+	./scripts/test-e2e.sh curl
 
 test-e2e:
 	./scripts/test-e2e.sh
 
-ifeq ($(LONEJSON_E2E_SERVICES_READY),1)
-test-oidc-e2e: e2e-build
-else
-test-oidc-e2e: dev-up e2e-build
-endif
-	ctest --preset e2e -R '^lonejson_oidc_e2e_tests$$'
+test-oidc-e2e:
+	./scripts/test-e2e.sh oidc
 
-test-m2m-e2e: e2e-build
-	ctest --preset e2e -R '^lonejson_m2m_e2e_tests$$'
+test-m2m-e2e:
+	./scripts/test-e2e.sh m2m
 
 clean:
 	./scripts/clean.sh

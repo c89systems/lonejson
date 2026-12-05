@@ -50,22 +50,22 @@ Run the Lua integration tests with:
 make lua-test
 ```
 
-Run the Lua benchmark harness with:
+Measure the C and Lua workloads together with:
 
 ```sh
 make lua-bench
 ```
 
-The Lua benchmark targets are Lua-only. The C benchmark gate remains separate:
+The `lua-bench` target is an alias for `bench`. Both `bench-gate` and
+`lua-bench-gate` remeasure the C and Lua baselines for the current host:
 
 ```sh
-make bench-gate
-make lua-bench-gate
+make lua-bench-gate LONEJSON_BENCH_RECONSTRUCT_REFERENCE=1
 ```
 
-Broad gates (`test-all`, `prerelease` and `release`) run `bench-check` against
-frozen C and Lua baselines for the current host, with an explicit skip when a
-baseline is absent. See [performance logs](../perflogs/README.md) for comparison
+`test-all` and `prerelease-hardening` run the same comparison and require both
+baselines. See [development benchmarks](../docs/development.md#benchmarks) for
+the reference setup and [performance logs](../perflogs/README.md) for comparison
 rules and baseline provenance.
 
 Use the [Lua setup guide](../docs/lua.md) to run scripts against the installed

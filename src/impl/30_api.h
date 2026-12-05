@@ -2057,8 +2057,15 @@ lonejson__stream_read(lonejson__stream_state *stream) {
 static lonejson__stream_state *lonejson__stream_open_common(
     const lonejson_map *map, const lonejson__parse_options *options,
     const lonejson_runtime *runtime, lonejson_error *error) {
+  /* The parser can require stricter alignment than the stream state. */
+  typedef struct lonejson__stream_storage {
+    lonejson__stream_state stream;
+    lonejson_parser parser;
+  } lonejson__stream_storage;
+  lonejson__stream_storage *storage;
   lonejson__stream_state *stream;
-  size_t parser_bytes;
+  const size_t workspace_bytes =
+      LONEJSON_PUSH_PARSER_BUFFER_SIZE + LONEJSON__PARSER_WORKSPACE_SLACK;
   unsigned char *workspace;
 
   if (map == NULL) {
@@ -2072,19 +2079,18 @@ static lonejson__stream_state *lonejson__stream_open_common(
                         "allocator must provide either all callbacks or none");
     return NULL;
   }
-  parser_bytes = sizeof(*stream->parser) + LONEJSON_PUSH_PARSER_BUFFER_SIZE +
-                 LONEJSON__PARSER_WORKSPACE_SLACK;
-  stream = (lonejson__stream_state *)lonejson__buffer_alloc(
-      options ? options->allocator : NULL, sizeof(*stream) + parser_bytes);
-  if (stream == NULL) {
+  storage = (lonejson__stream_storage *)lonejson__buffer_alloc(
+      options ? options->allocator : NULL, sizeof(*storage) + workspace_bytes);
+  if (storage == NULL) {
     lonejson__set_error(error, LONEJSON_STATUS_ALLOCATION_FAILED, 0u, 0u, 0u,
                         "failed to allocate stream");
     return NULL;
   }
+  stream = &storage->stream;
   stream->map = map;
   stream->options = options ? *options : lonejson__default_parse_options();
   stream->allocator = lonejson__allocator_resolve(stream->options.allocator);
-  stream->self_alloc_size = sizeof(*stream) + parser_bytes;
+  stream->self_alloc_size = sizeof(*storage) + workspace_bytes;
   memset(&stream->public, 0, sizeof(stream->public));
   lonejson__clear_error(&stream->public.error);
   lonejson__stream_assign_methods(&stream->public);
@@ -2122,9 +2128,8 @@ static lonejson__stream_state *lonejson__stream_open_common(
     stream->options.fixed_string_scratch_size =
         stream->runtime->parse_options.fixed_string_scratch_size;
   }
-  stream->parser =
-      (lonejson_parser *)(((unsigned char *)stream) + sizeof(*stream));
-  workspace = ((unsigned char *)stream->parser) + sizeof(*stream->parser);
+  stream->parser = &storage->parser;
+  workspace = (unsigned char *)(storage + 1);
   memset(stream->parser, 0, sizeof(*stream->parser));
   workspace =
       lonejson__align_pointer(workspace, LONEJSON__PARSER_WORKSPACE_ALIGNMENT);
@@ -2134,11 +2139,9 @@ static lonejson__stream_state *lonejson__stream_open_common(
   stream->parser->allocator = stream->allocator;
   stream->parser->workspace = workspace;
   stream->parser->workspace_size =
-      (size_t)(((unsigned char *)stream) + sizeof(*stream) + parser_bytes -
-               workspace);
+      (size_t)((unsigned char *)storage + stream->self_alloc_size - workspace);
   stream->parser->workspace_top = stream->parser->workspace_size;
   stream->parser->frames = (lonejson_frame *)workspace;
-  stream->parser->self_alloc_size = parser_bytes;
   stream->parser->owns_self = 0;
   lonejson__clear_error(error);
   return stream;

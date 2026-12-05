@@ -116,17 +116,40 @@ mkdir -p \
 for tool in \
   cmake \
   ctest \
-  gzip \
-  tar \
-  shasum \
   make \
-  lua \
+  ninja \
   luarocks \
+  pkg-config \
+  tar \
+  gzip \
+  file \
+  grep \
+  realpath \
+  sha256sum \
+  strings \
+  zip \
+  unzip \
+  cmp \
   qemu-x86_64 \
   qemu-aarch64 \
   qemu-arm; do
   printf '#!/usr/bin/env bash\nexit 0\n' >"$fake_bin/$tool"
   chmod +x "$fake_bin/$tool"
+done
+for missing in tar gzip file grep realpath sha256sum strings zip unzip cmp pkg-config; do
+  preflight_bin="$tmp_dir/preflight-without-$missing"
+  mkdir "$preflight_bin"
+  for tool in bash dirname; do
+    ln -s "$(command -v "$tool")" "$preflight_bin/$tool"
+  done
+  for tool in cmake ctest make ninja luarocks tar gzip file grep realpath sha256sum strings zip unzip cmp pkg-config; do
+    if [[ "$tool" != "$missing" ]]; then ln -s "$fake_bin/$tool" "$preflight_bin/$tool"; fi
+  done
+  if PATH="$preflight_bin" "$BASH" "$matrix_script_path" --preflight >"$tmp_dir/preflight.log" 2>&1; then
+    printf 'release matrix preflight accepted a missing %s\n' "$missing" >&2
+    exit 1
+  fi
+  grep -Fx "missing required command: $missing" "$tmp_dir/preflight.log"
 done
 while IFS='|' read -r name prefix triple; do
   root="$toolchain_cache/roots/$name"
@@ -157,8 +180,7 @@ if [[ $(uname -s):$(uname -m) == Linux:x86_64 ]]; then
   preflight_output="$(PATH="$fake_bin:/usr/bin:/bin" \
     CPKT_TOOLCHAIN_CACHE="$toolchain_cache" \
     LONEJSON_RELEASE_TARGETS=aarch64-linux-gnu \
-    LONEJSON_RELEASE_MATRIX_PREFLIGHT_ONLY=1 \
-    "$matrix_script_path")"
+    "$matrix_script_path" --preflight)"
   printf '%s\n' "$preflight_output" | grep -Fx 'target=x86_64-linux-gnu' >/dev/null
   printf '%s\n' "$preflight_output" | grep -Fx 'target=aarch64-linux-gnu' >/dev/null
   printf '%s\n' "$preflight_output" | grep -Fx 'Release matrix preflight completed successfully.' >/dev/null
@@ -170,6 +192,7 @@ fi
 fixture="$tmp_dir/matrix-repo"
 mkdir -p "$fixture/scripts" "$fixture/dist" "$tmp_dir/recording-bin"
 cp "$matrix_script_path" "$fixture/scripts/run_release_matrix.sh"
+cp "$repo_root/scripts/verify_release_artifacts.sh" "$fixture/scripts/verify_release_artifacts.sh"
 cp "$repo_root/scripts/time_step.sh" "$fixture/scripts/time_step.sh"
 cp "$repo_root/scripts/cross_test.sh" "$fixture/scripts/cross_test.sh"
 cp "$repo_root/CMakePresets.json" "$fixture/CMakePresets.json"
@@ -179,13 +202,20 @@ for script in deps cpkt-toolchains; do
   cat >"$fixture/scripts/$script.sh" <<'SH'
 #!/usr/bin/env bash
 printf '%s %s\n' "${0##*/}" "$*" >>"$TEST_MATRIX_EVENTS"
+if [[ "$*" == 'ensure arm64-apple-darwin' && -n "${TEST_MATRIX_MIG_READY:-}" ]]; then
+  : >"$TEST_MATRIX_MIG_READY"
+fi
 SH
   chmod +x "$fixture/scripts/$script.sh"
 done
-printf '#!/bin/bash\nexit 1\n' >"$fixture/scripts/osxcross_available.sh"
+cat >"$fixture/scripts/osxcross_available.sh" <<'SH'
+#!/bin/bash
+[[ -f "${TEST_MATRIX_MIG_READY:-/dev/null}" ]] || exit 1
+printf 'cc=%s\n' "$BASH"
+SH
 printf '#!/bin/bash\nprintf "x86_64-linux-gnu\\n"\n' >"$fixture/scripts/detect_native_target.sh"
 chmod +x "$fixture/scripts/"{osxcross_available,detect_native_target}.sh
-for tool in cmake ctest make ninja luarocks qemu-x86_64 qemu-aarch64 qemu-arm; do
+for tool in cmake ctest make ninja luarocks pkg-config zip unzip qemu-x86_64 qemu-aarch64 qemu-arm; do
   cat >"$tmp_dir/recording-bin/$tool" <<'SH'
 #!/usr/bin/env bash
 printf '%s %s\n' "${0##*/}" "$*" >>"$TEST_MATRIX_EVENTS"
@@ -208,8 +238,13 @@ TESTS
 done
 export TEST_MATRIX_EVENTS="$tmp_dir/matrix-events"
 unset LONEJSON_RELEASE_TARGETS
+TEST_MATRIX_MIG_READY="$tmp_dir/host-mig-ready" PATH="$tmp_dir/recording-bin:$PATH" \
+  LONEJSON_RELEASE_TARGETS=arm64-apple-darwin "$fixture/scripts/run_release_matrix.sh" --preflight
+grep -Fx 'cpkt-toolchains.sh ensure arm64-apple-darwin' "$TEST_MATRIX_EVENTS"
+: >"$TEST_MATRIX_EVENTS"
 printf retained >"$fixture/dist/retained.tar.gz"
-if ! PATH="$tmp_dir/recording-bin:$PATH" "$fixture/scripts/run_release_matrix.sh" >"$tmp_dir/matrix-output" 2>&1; then
+if ! PATH="$tmp_dir/recording-bin:$PATH" LONEJSON_RELEASE_MATRIX_PREFLIGHT_ONLY=1 \
+    "$fixture/scripts/run_release_matrix.sh" >"$tmp_dir/matrix-output" 2>&1; then
   cat "$tmp_dir/matrix-output" >&2; exit 1
 fi
 [[ $(cat "$fixture/dist/retained.tar.gz") == retained ]]
@@ -228,17 +263,17 @@ fi
 : >"$TEST_MATRIX_EVENTS"
 selected_bin="$tmp_dir/selected-bin"
 mkdir "$selected_bin"
-for tool in bash date dirname sed; do
+for tool in bash cmp date dirname file grep gzip realpath sed sha256sum strings tar; do
   ln -s "$(command -v "$tool")" "$selected_bin/$tool"
 done
-for tool in cmake ctest make ninja luarocks qemu-aarch64; do
+for tool in cmake ctest make ninja luarocks pkg-config zip unzip qemu-aarch64; do
   ln -s "$tmp_dir/recording-bin/$tool" "$selected_bin/$tool"
 done
 if ! PATH="$selected_bin" LONEJSON_RELEASE_TARGETS=aarch64-linux-gnu \
     "$fixture/scripts/run_release_matrix.sh" >"$tmp_dir/matrix-selected" 2>&1; then
   cat "$tmp_dir/matrix-selected" >&2; exit 1
 fi
-grep -Fx 'cmake --preset host -DLONEJSON_RELEASE_TARGETS=aarch64-linux-gnu' "$TEST_MATRIX_EVENTS" >/dev/null
+grep -Fx "cmake --preset host -DLONEJSON_RELEASE_TARGETS=aarch64-linux-gnu -DLONEJSON_CPKT_ROOT=$fixture/.cache/cpkt/x86_64-linux-gnu/root" "$TEST_MATRIX_EVENTS" >/dev/null
 [[ $(grep '^runtime ' "$TEST_MATRIX_EVENTS") == 'runtime aarch64-linux-gnu' ]]
 [[ $(grep '^cmake --build --preset package-archive-' "$TEST_MATRIX_EVENTS") == \
   'cmake --build --preset package-archive-aarch64-linux-gnu' ]]

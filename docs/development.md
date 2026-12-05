@@ -16,8 +16,9 @@ direct CMake users first run `make deps-host` or `make deps-<target>`.
 | `make test` | Configure/build debug artifacts, stage standalone examples and run CTest plus full-feature Lua integration. |
 | `make finalize-slice` | Format/build the core and run focused core, header, ABI and Lua checks before committing. |
 | `make test-host-curl` | Native C tests with curl, OpenSSL, JWT and OIDC enabled. |
-| `make test-all` | Debug, host release, curl/auth, cross, sanitizers, Valgrind, e2e, fuzz and available benchmark gates. |
+| `make test-all` | Debug, host release, curl/auth, cross, sanitizers, Valgrind, e2e, fuzz and benchmark comparison. |
 | `make format-check` | Check maintained C sources and headers without changing them. |
+| `make editor-check` | Check clangd diagnostics using the normal Debug compilation database. |
 | `make abi-check` | Check header/SONAME agreement and report coordinated downstream upgrades. |
 | `make prerelease` | Run native hardening, then build and verify the binary release matrix incrementally. |
 
@@ -115,12 +116,11 @@ development diagnostics. The local lifecycle still owns required release tests,
 osxcross Darwin artifacts, signing, tagging, and publication.
 
 Run `make build` after checkout or cleanup to publish
-`build/debug/compile_commands.json` for `.clangd`, including generated headers
-and the Lua module. Check ordinary discovery with
-`clangd --check=src/lonejson.c` and `clangd --check=src/lua/lonejson_lua.c`,
-without database or driver overrides. In the editor, check public-header
-diagnostics and API discovery. Compiler and supported linker warnings are errors
-in Debug and Release; editor warnings remain warnings.
+`build/debug/compile_commands.json` for `.clangd` and prepare generated and SDK
+headers. `make editor-check` opens the implementation and public header in
+clangd through its editor protocol and checks the published diagnostics. Install
+clangd on PATH to run this check. Compiler and supported linker warnings are
+errors in Debug and Release. Editor warnings remain warnings.
 
 ## Test scopes and runtime
 
@@ -128,11 +128,11 @@ Use `make test` as the debug completion gate. Raw CTest does not configure or
 build and can execute stale artifacts. Focused diagnostics require the matching
 configure/build first; report that scope and its preparation commands. On Linux
 x86_64, prepare `make toolchains-aflpp` before directly selecting AFL policy
-fixtures. The native test Make targets prepare it automatically.
+fixtures. `make test` prepares it automatically.
 
-CTest labels host fixtures `host-policy`; matrix and hardening presets exclude
-them while retaining target runtime, exports, strict headers, linking, versions
-and metadata checks. Linux compiler, SDK/ABI and resolver fixtures register only
+CTest labels host fixtures `host-policy`. The Debug test gate runs them once.
+Release, matrix and hardening presets retain target runtime, exports, strict
+headers, linking, versions and metadata checks. Linux compiler, SDK/ABI and resolver fixtures register only
 on their supported x86_64 host. Portable policy and native Darwin Lua checks
 remain available on Darwin. Inventory tests check these boundaries.
 Ordinary presets exclude `e2e`. Preserve preset label exclusions: adding another
@@ -156,13 +156,17 @@ and their fixture because the ordinary interpreter cannot load their runtimes;
 compiled sanitizer tests remain selected. Fresh extracted-source checks prepare
 their own runtime. See [Lua setup](lua.md) for loader selection and `make lua-env`.
 
-Debug glibc executables set default pthread stacks to 128 KiB, including executed
-Debug e2e children. CTest supplies `glibc.pthread.stack_cache_size=0` in
+Debug glibc executables set default pthread stacks to 128 KiB. The `debug-curl`
+configuration supplies the Linux full-feature Lua gate and all four e2e cases.
+CTest runs the stack witness as a fixture for those e2e cases and supplies
+`glibc.pthread.stack_cache_size=0` in
 `GLIBC_TUNABLES` so cached larger stacks cannot hide failures; supply that tunable
 for direct Debug runs too. Main-thread limits and explicit stack requests stay
 unchanged. Tests verify default/nested sizes, explicit stacks, guards that
 actually fault, executed children and an unconstrained control. Native musl
-default-worker tests remain required. Nested-record tests cover 4,096 maps,
+default-worker tests remain required. On x86_64 Linux the musl release test also
+runs the nested record parsing regression directly through the selected musl
+loader. Nested-record tests cover 4,096 maps,
 recursive arrays, workspace boundaries, cycles and allocation failure/retry;
 Lua interop covers depth 128, limit rejection and callback/allocator errors.
 GCC/Clang reject production C/Lua frames over 8 KiB, VLAs and `alloca()`.
@@ -172,8 +176,9 @@ serializer inlining, while optimized builds retain forced inlining.
 
 `make valgrind` uses host Valgrind with curl, OpenSSL, JWT and OIDC enabled. CTest
 Memcheck serially runs main, curl rewind, Lua and fixed-record benchmark ownership
-tests with a 30-minute timeout. `make tsan` probes support after resolving the
-native collection; preparation cannot silently turn a required gate into a skip.
+tests with a 30-minute timeout. `make tsan` requires support from the selected
+native collection. `make asan` treats undefined behavior as fatal and exercises
+that behavior with a controlled overflow in a test executable.
 
 `make fuzz-smoke` uses pinned Bootlin/AFL++ GCC-plugin instrumentation, a fixed
 seed and 1,000 executions per target; AFL calibration/budget boundaries can
@@ -204,6 +209,9 @@ live under `build/devenv/`; its CA is `credentials/server.crt`. `dev-reset` stop
 the pod with its saved manifest before deleting state. E2e success removes pod
 and state; failure stops the pod and retains diagnostics.
 `LONEJSON_E2E_KEEP_DEVSERVICES=1` retains both for debugging; reset when finished.
+Focused curl and OIDC targets follow the same ownership and teardown rules.
+With an existing ready pod, use `LONEJSON_E2E_SERVICES_READY=1` to borrow it.
+The focused M2M case starts only its local fixture server.
 
 Override ports for independent checkouts with `LONEJSON_OAUTH2_E2E_PORT` (8090),
 `LONEJSON_OIDC_E2E_PORT` (18443), `LONEJSON_API_FIXTURE_E2E_PORT` (18080),
@@ -284,9 +292,13 @@ single five-minute deadline covers both implementations, C and Lua together.
 The standalone C worker embeds only the selected toolchain's runtime directories.
 Unused checkout/cache search paths change loader allocations and can bias allocating
 workloads even when the compiled instructions are identical.
-Normal `bench-check` reconstructs the reference in an owned `build/` directory
+Use `make bench-check LONEJSON_BENCH_RECONSTRUCT_REFERENCE=1` to authorize
+reconstruction of the reference in an owned `build/` directory
 from recorded Git trees for `src/`, `include/` and `lua/`, then applies the current
 harness and build inputs. It requires those Git objects in the owning checkout.
+The same authorization applies to `test-all` and `prerelease-hardening` when they
+invoke `bench-check`. Both commands check authorization and the frozen baselines
+for the selected host before starting any builds.
 The frozen source trees survive a squash when the accepted implementation is
 landed; an unavailable tree fails explicitly. Build artifacts are incremental;
 all 399 measurements of every metric are collected anew. Reports record whether

@@ -418,8 +418,12 @@ if(LONEJSON_ASAN_DISABLE_LEAK_DETECTION AND NOT CMAKE_CROSSCOMPILING)
     "LONEJSON_ASAN_DISABLE_LEAK_DETECTION is only supported for cross-emulated tests.")
 endif()
 
-if(LONEJSON_ENABLE_ASAN AND CMAKE_C_COMPILER_ID MATCHES "Clang|GNU")
-  add_compile_options(-fsanitize=address,undefined -fno-omit-frame-pointer)
+if(LONEJSON_ENABLE_ASAN)
+  if(NOT CMAKE_C_COMPILER_ID MATCHES "Clang|GNU")
+    message(FATAL_ERROR "LONEJSON_ENABLE_ASAN requires Clang or GCC.")
+  endif()
+  add_compile_options(-fsanitize=address,undefined -fno-sanitize-recover=undefined
+    -fno-omit-frame-pointer)
   add_link_options(-fsanitize=address,undefined)
 endif()
 if(LONEJSON_ASAN_DISABLE_LEAK_DETECTION)
@@ -629,6 +633,13 @@ if(LONEJSON_BUILD_TESTS)
   lonejson_configure_c_target(lonejson_tests)
   add_dependencies(lonejson_tests lonejson_generate_fixtures)
   add_test(NAME lonejson_tests COMMAND lonejson_tests)
+  if(LONEJSON_ENABLE_ASAN AND NOT CMAKE_CROSSCOMPILING)
+    add_executable(lonejson_ubsan_probe tests/ubsan_probe.c)
+    lonejson_configure_c_target(lonejson_ubsan_probe)
+    add_test(NAME lonejson_ubsan_failure_tests COMMAND "${CMAKE_COMMAND}"
+      "-DPROBE=$<TARGET_FILE:lonejson_ubsan_probe>"
+      -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_ubsan_failure.cmake")
+  endif()
   add_executable(lonejson_value_visitor_stream_tests tests/test_value_visitor_stream.c)
   target_link_libraries(lonejson_value_visitor_stream_tests PRIVATE lonejson_shared)
   lonejson_configure_c_target(lonejson_value_visitor_stream_tests)
@@ -673,8 +684,16 @@ if(LONEJSON_BUILD_TESTS)
     lonejson_configure_c_target(lonejson_record_lifecycle_stack_tests)
     list(APPEND LONEJSON_STACK_USAGE_TARGETS lonejson_record_lifecycle_stack_tests)
     foreach(operation init reset cleanup parse)
-      add_test(NAME lonejson_record_${operation}_stack_tests
-        COMMAND lonejson_record_lifecycle_stack_tests ${operation} 4096)
+      if(operation STREQUAL "parse" AND LONEJSON_TARGET_ID STREQUAL "x86_64-linux-musl"
+          AND CMAKE_HOST_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_HOST_SYSTEM_PROCESSOR STREQUAL "x86_64")
+        add_test(NAME lonejson_record_parse_stack_tests
+          COMMAND "${CMAKE_SYSROOT}/lib/ld-musl-x86_64.so.1"
+          --library-path "$<TARGET_FILE_DIR:lonejson_shared>:${CMAKE_SYSROOT}/lib"
+          "$<TARGET_FILE:lonejson_record_lifecycle_stack_tests>" parse 4096)
+      else()
+        add_test(NAME lonejson_record_${operation}_stack_tests
+          COMMAND lonejson_record_lifecycle_stack_tests ${operation} 4096)
+      endif()
     endforeach()
     foreach(depth 1 15 16 17 64)
       add_test(NAME lonejson_record_stack_boundary_${depth}_tests
@@ -760,20 +779,23 @@ if(LONEJSON_BUILD_TESTS)
       OpenSSL::Crypto)
     lonejson_configure_c_target(lonejson_m2m_fixture_server)
     if(CMAKE_HOST_SYSTEM_NAME STREQUAL "Linux" AND
-        LONEJSON_CAN_RUN_LUA_NATIVE_TESTS AND NOT LONEJSON_ENABLE_ASAN AND
+        LONEJSON_CAN_RUN_LUA_NATIVE_TESTS AND CMAKE_BUILD_TYPE STREQUAL "Debug" AND NOT LONEJSON_ENABLE_ASAN AND
         NOT LONEJSON_ENABLE_TSAN)
+      set_tests_properties(lonejson_debug_worker_stack_tests PROPERTIES
+        FIXTURES_SETUP lonejson_e2e_debug_stack)
       foreach(case IN ITEMS curl oidc m2m)
         add_test(NAME lonejson_${case}_e2e_tests COMMAND bash
           "${CMAKE_CURRENT_SOURCE_DIR}/scripts/test_${case}_e2e.sh")
         set_tests_properties(lonejson_${case}_e2e_tests PROPERTIES
           LABELS "local;e2e" TIMEOUT 300
+          FIXTURES_REQUIRED lonejson_e2e_debug_stack
           ENVIRONMENT "LONEJSON_E2E_BUILD_DIR=${CMAKE_CURRENT_BINARY_DIR}")
       endforeach()
       add_test(NAME lonejson_devenv_ownership_e2e_tests COMMAND bash
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_devenv_ownership.sh"
         "${CMAKE_CURRENT_SOURCE_DIR}")
       set_tests_properties(lonejson_devenv_ownership_e2e_tests PROPERTIES
-        LABELS "local;e2e" TIMEOUT 60)
+        LABELS "local;e2e" TIMEOUT 60 FIXTURES_REQUIRED lonejson_e2e_debug_stack)
     endif()
   endif()
 
@@ -790,7 +812,18 @@ if(LONEJSON_BUILD_TESTS)
     COMMAND lonejson_map_cache_no_tls_tests)
   list(APPEND LONEJSON_STACK_USAGE_TARGETS lonejson_map_cache_no_tls_tests)
 
-  find_program(LONEJSON_BASH_EXECUTABLE bash)
+  find_program(LONEJSON_BASH_EXECUTABLE bash REQUIRED)
+  if(LONEJSON_CPKT_ROOT AND LONEJSON_TARGET_OS_LOWER STREQUAL "linux" AND
+      (NOT EXISTS "${LONEJSON_CPKT_ROOT}/include/lua.h" OR
+       NOT EXISTS "${LONEJSON_CPKT_ROOT}/lib/liblua.so"))
+    message(FATAL_ERROR "cpkt SDK for ${LONEJSON_TARGET_ID} must provide Lua headers and runtime for tests.")
+  endif()
+  if(CMAKE_CURRENT_BINARY_DIR STREQUAL "${CMAKE_CURRENT_SOURCE_DIR}/build/debug")
+    add_test(NAME lonejson_editor_discovery_tests COMMAND "${CMAKE_COMMAND}"
+      "-DROOT=${CMAKE_CURRENT_SOURCE_DIR}" "-DWORK=${CMAKE_CURRENT_BINARY_DIR}/editor"
+      -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_editor_discovery.cmake")
+    set_tests_properties(lonejson_editor_discovery_tests PROPERTIES LABELS "editor;host-policy" TIMEOUT 40)
+  endif()
   if(LONEJSON_BASH_EXECUTABLE AND LONEJSON_LUA_EXECUTABLE
       AND LONEJSON_LUAROCKS_EXECUTABLE)
     if(LONEJSON_CAN_RUN_LUA_NATIVE_TESTS AND
@@ -826,6 +859,16 @@ if(LONEJSON_BUILD_TESTS)
 
   include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/LonejsonNativeLuaTests.cmake")
 
+  if(CMAKE_SYSTEM_NAME STREQUAL "Darwin" AND NOT CMAKE_CROSSCOMPILING AND
+      CMAKE_BUILD_TYPE STREQUAL "Debug" AND LONEJSON_CPKT_ROOT)
+    # LuaRocks owns the native module. Publish its core-only compilation
+    # context in the editor database using the prepared native SDK headers.
+    add_library(lonejson_lua_native_object OBJECT EXCLUDE_FROM_ALL src/lua/lonejson_lua.c)
+    target_include_directories(lonejson_lua_native_object PRIVATE
+      "${LONEJSON_PUBLIC_INCLUDE_DIR}" "${LONEJSON_CPKT_ROOT}/include")
+    lonejson_configure_lua_c_target(lonejson_lua_native_object)
+  endif()
+
   set(LONEJSON_TARGET_LUA_INCLUDE_DIR
     "${LONEJSON_CPKT_ROOT}/include")
   set(LONEJSON_TARGET_LUA_LIBRARY
@@ -834,7 +877,8 @@ if(LONEJSON_BUILD_TESTS)
       LONEJSON_CPKT_ROOT AND
       EXISTS "${LONEJSON_TARGET_LUA_INCLUDE_DIR}/lua.h" AND
       EXISTS "${LONEJSON_TARGET_LUA_LIBRARY}")
-    foreach(lua_module_target IN ITEMS lonejson_lua_target_core lonejson_lua_benchmark_core)
+    # clangd selects the first database entry for the shared translation unit.
+    foreach(lua_module_target IN ITEMS lonejson_lua_benchmark_core lonejson_lua_target_core)
       set(lua_module_output "${CMAKE_CURRENT_BINARY_DIR}")
       if(lua_module_target STREQUAL "lonejson_lua_benchmark_core")
         set(lua_module_output "${CMAKE_CURRENT_BINARY_DIR}/lua-benchmark")
@@ -908,7 +952,6 @@ if(LONEJSON_BUILD_TESTS)
         "${CMAKE_CURRENT_SOURCE_DIR}"
         "${CMAKE_CURRENT_BINARY_DIR}"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_lua.lua"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_lua_fuzz.lua"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_lua_schema_cache.lua"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_lua_encode_stats.lua")
     add_test(NAME lonejson_lua_fuzz_tests COMMAND lonejson_lua_target_runner
@@ -1205,13 +1248,6 @@ if(LONEJSON_BUILD_TESTS)
     COMMAND lonejson_single_header_strict_warning_tests)
   list(APPEND LONEJSON_STACK_USAGE_TARGETS
     lonejson_single_header_strict_warning_tests)
-  add_test(
-    NAME lonejson_single_header_strict_warning_build_tests
-    COMMAND "${CMAKE_COMMAND}" --build "${CMAKE_CURRENT_BINARY_DIR}"
-      --target lonejson_single_header_strict_warning_tests)
-  set_tests_properties(lonejson_single_header_strict_warning_build_tests
-    PROPERTIES RUN_SERIAL TRUE)
-
   set(LONEJSON_SINGLE_HEADER_STRICT_TOOLCHAIN_OBJECT
     "${CMAKE_CURRENT_BINARY_DIR}/generated/lonejson_single_header_strict_toolchain.o")
   add_custom_command(
@@ -1233,13 +1269,6 @@ if(LONEJSON_BUILD_TESTS)
     VERBATIM)
   add_custom_target(lonejson_single_header_strict_toolchain ALL
     DEPENDS "${LONEJSON_SINGLE_HEADER_STRICT_TOOLCHAIN_OBJECT}")
-  add_test(
-    NAME lonejson_single_header_strict_toolchain_build_tests
-    COMMAND "${CMAKE_COMMAND}" --build "${CMAKE_CURRENT_BINARY_DIR}"
-      --target lonejson_single_header_strict_toolchain)
-  set_tests_properties(lonejson_single_header_strict_toolchain_build_tests
-    PROPERTIES RUN_SERIAL TRUE)
-
   function(lonejson_add_single_header_config_test target)
     add_executable(${target} tests/test_single_header_config_matrix.c)
     target_include_directories(${target} PRIVATE
@@ -1300,7 +1329,6 @@ if(LONEJSON_BUILD_TESTS)
   add_test(
     NAME lonejson_single_header_version_tests
     COMMAND ${CMAKE_COMMAND}
-      -DLONEJSON_BINARY_DIR=${CMAKE_CURRENT_BINARY_DIR}
       -DLONEJSON_PUBLIC_HEADER=${CMAKE_CURRENT_SOURCE_DIR}/include/lonejson.h
       -DLONEJSON_SINGLE_HEADER_BUILD=${LONEJSON_SINGLE_HEADER_BUILD}
       -DLONEJSON_SINGLE_HEADER_BUILD_ALIAS=${LONEJSON_SINGLE_HEADER_BUILD_ALIAS}
@@ -1314,7 +1342,6 @@ if(LONEJSON_BUILD_TESTS)
   add_test(
     NAME lonejson_single_header_release_version_tests
     COMMAND ${CMAKE_COMMAND}
-      -DLONEJSON_BINARY_DIR=${CMAKE_CURRENT_BINARY_DIR}
       -DLONEJSON_RELEASE_VERSION=${LONEJSON_RESOLVED_VERSION}
       -DLONEJSON_SINGLE_HEADER_RELEASE_GZ=${LONEJSON_SINGLE_HEADER_RELEASE_GZ}
       -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/check_single_header_release_version.cmake)

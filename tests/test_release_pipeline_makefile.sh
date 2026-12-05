@@ -125,7 +125,7 @@ reject_text() {
 
 require_text 'release-pipeline'
 require_text 'prerelease: release-pipeline'
-require_text 'prerelease-hardening: prerelease'
+require_text 'prerelease-hardening: bench-check-preflight prerelease'
 require_text '+$(TIME_STEP) hardening/bench-check $(MAKE) bench-check'
 reject_text '+$(TIME_STEP) prerelease/bench-check $(MAKE) bench-check'
 require_text 'release-pipeline:'
@@ -284,9 +284,36 @@ if make -s -C "$repo_root" release-baseline-check \
 fi
 grep -F 'must be recorded in HEAD' "$workspace/baselines.log" >/dev/null
 
+bench_fixture="$source_root/perflogs/hosts/fixture"
+mkdir -p "$bench_fixture/lua"
+cp "$repo_root/scripts/benchmark.sh" "$source_root/scripts/"
+printf '%s\n' "$fixture_reference" >"$bench_fixture/baseline.json"
+cp "$bench_fixture/baseline.json" "$bench_fixture/lua/baseline.json"
+for target in test-all prerelease-hardening; do
+  : >"$workspace/graph"
+  if make -s -C "$source_root" MAKE="$workspace/make" TIME_STEP="$workspace/time" \
+      PERF_HOST_ID=fixture LONEJSON_BENCH_RECONSTRUCT_REFERENCE=1 "$target" \
+      >"$workspace/reference.log" 2>&1; then
+    printf '%s accepted unavailable reference trees\n' "$target" >&2; exit 1
+  fi
+  grep -F 'frozen implementation Git tree is unavailable' "$workspace/reference.log"
+  [[ ! -s "$workspace/graph" ]]
+done
+fixture_tree=$(git -C "$source_root" rev-parse 'HEAD^{tree}')
+printf '%s\n' "${fixture_reference//0000000000000000000000000000000000000000/$fixture_tree}" >"$bench_fixture/baseline.json"
+cp "$bench_fixture/baseline.json" "$bench_fixture/lua/baseline.json"
+if cmake "-DPOLICY_HEADER=$source_root/bench/lonejson_measure.h" \
+    "-DC_BASELINE=$bench_fixture/baseline.json" "-DLUA_BASELINE=$bench_fixture/lua/baseline.json" \
+    "-DREFERENCE_REPOSITORY=$source_root/bench" -P "$source_root/cmake/check_benchmark_baselines.cmake" \
+    >"$workspace/reference.log" 2>&1; then
+  printf 'benchmark preflight accepted a source directory inside another checkout\n' >&2; exit 1
+fi
+grep -F 'benchmark reference reconstruction requires an owning Git checkout' "$workspace/reference.log"
+
 for target in prerelease prerelease-hardening; do
   : >"$workspace/graph"
-  make -s -C "$repo_root" MAKE="$workspace/make" TIME_STEP="$workspace/time" "$target"
+  make -s -C "$source_root" MAKE="$workspace/make" TIME_STEP="$workspace/time" \
+    PERF_HOST_ID=fixture LONEJSON_BENCH_RECONSTRUCT_REFERENCE=1 "$target"
   printf '%s\n' "${proof[@]}" >"$workspace/expected"
   if [[ "$target" == prerelease-hardening ]]; then
     printf '%s\n' bench-check >>"$workspace/expected"
@@ -294,8 +321,9 @@ for target in prerelease prerelease-hardening; do
   diff -u "$workspace/expected" "$workspace/graph"
 done
 : >"$workspace/graph"
-if TEST_RELEASE_GRAPH_FAIL=bench-check make -s -C "$repo_root" \
-    MAKE="$workspace/make" TIME_STEP="$workspace/time" prerelease-hardening >"$workspace/failure.log" 2>&1; then
+if TEST_RELEASE_GRAPH_FAIL=bench-check make -s -C "$source_root" \
+    MAKE="$workspace/make" TIME_STEP="$workspace/time" PERF_HOST_ID=fixture \
+    LONEJSON_BENCH_RECONSTRUCT_REFERENCE=1 prerelease-hardening >"$workspace/failure.log" 2>&1; then
   printf 'prerelease-hardening ignored a benchmark failure\n' >&2; exit 1
 fi
 printf '%s\n' "${proof[@]}" bench-check >"$workspace/expected"

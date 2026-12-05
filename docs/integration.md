@@ -80,9 +80,14 @@ target_link_libraries(app PRIVATE lonejson::lonejson lonejson::curl)
 ```
 
 That target defines `LONEJSON_WITH_CURL` for the consumer and links
-`CURL::libcurl`. With pkg-config, use `lonejson-curl`. Manual build systems may
-define `LONEJSON_WITH_CURL` directly and must also provide curl headers and
-link libcurl. `lonejson_curl_upload_init()` sits on top of the public
+`CURL::libcurl`. The adapter requires libcurl 7.19.5 or newer. Use
+`OPTIONAL_COMPONENTS curl` to load the core SDK when curl discovery reports a
+missing or incompatible provider. For core-only discovery, omit the curl
+component. See [CMake curl discovery](third-party-integrations.md#cmake-curl-discovery)
+for provider configuration errors and header version checks.
+With pkg-config, use `lonejson-curl`. Manual build systems may define `LONEJSON_WITH_CURL`
+directly and must also provide curl headers and link libcurl.
+`lonejson_curl_upload_init()` sits on top of the public
 pull-style generator API and feeds libcurl through `CURLOPT_READFUNCTION`
 without materializing the whole JSON payload first. That upload path currently
 reports `-1` for the total size because lonejson does not prebuffer or

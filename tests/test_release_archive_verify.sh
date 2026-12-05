@@ -709,6 +709,22 @@ done
 cmp "$repo_root/examples/json_value_visitor_stream.c" \
   "$produced_sdk/share/doc/liblonejson/examples/json_value_visitor_stream.c"
 
+# A correct SDK elsewhere on CMake's path must not mask archive metadata errors.
+archive_probe="$tmp_dir/archive-consumer-probe"
+mkdir "$archive_probe"
+sed -n '/cat >"\$cmake_source_dir\/CMakeLists.txt"/,/^EOF$/p' "$repo_root/scripts/verify_release_archives.sh" |
+  sed '1d;$d' >"$archive_probe/CMakeLists.txt"
+printf 'int main(void) { return 0; }\n' >"$archive_probe/main.c"
+if cmake -S "$archive_probe" -B "$archive_probe/build" \
+    -D "lonejson_DIR=$package_root/lib/cmake/lonejson" \
+    -D "CMAKE_PREFIX_PATH=$produced_sdk" -D LONEJSON_EXPECTED_SDK_VERSION=0.51.0 \
+    -D "LONEJSON_DEVELOPMENT_RUNTIME_MODULE=$repo_root/cmake/LonejsonDevelopmentRuntime.cmake" \
+    >"$archive_probe/version.log" 2>&1; then
+  printf 'SDK verification accepted a different installation to satisfy its exact version check\n' >&2
+  exit 1
+fi
+grep -F "$package_root/lib/cmake/lonejson/lonejsonConfig.cmake, version: 9.9.9" "$archive_probe/version.log"
+
 cat >"$tmp_dir/version-probe/CMakeLists.txt" <<'EOF'
 cmake_minimum_required(VERSION 3.21)
 project(lonejson_version_probe NONE)
@@ -738,11 +754,239 @@ find_package(lonejson CONFIG REQUIRED PATHS "${sdk}" NO_DEFAULT_PATH)
 if(NOT lonejson_ABI_VERSION STREQUAL "29" OR NOT TARGET lonejson::lonejson)
   message(FATAL_ERROR "SDK did not expose ABI 29 and the imported library")
 endif()
+if(TARGET lonejson::curl OR TARGET lonejson::openssl)
+  message(FATAL_ERROR "core SDK lookup exposed an unrequested facade")
+endif()
+
+add_library(CURL::libcurl INTERFACE IMPORTED)
+add_library(curl_headers INTERFACE)
+set(curl_include "${CMAKE_CURRENT_BINARY_DIR}/include")
+file(WRITE "${curl_include}/curl/curlver.h" "#define LIBCURL_VERSION \"8.22.0\"\n")
+target_include_directories(curl_headers INTERFACE "${curl_include}")
+target_link_libraries(CURL::libcurl INTERFACE curl_headers)
+set(CURL_VERSION 7.19.4)
+set(CURL_FOUND FALSE)
+add_library(OpenSSL::Crypto INTERFACE IMPORTED)
+find_package(lonejson CONFIG REQUIRED PATHS "${sdk}" NO_DEFAULT_PATH)
+if(NOT TARGET lonejson::curl OR NOT TARGET lonejson::openssl)
+  message(FATAL_ERROR "SDK did not expose facades for preloaded provider targets")
+endif()
 
 set(CMAKE_SIZEOF_VOID_P 4)
 check_version(FALSE 0.51.0 EXACT)
 EOF
 cmake -S "$tmp_dir/version-probe" -B "$tmp_dir/version-probe/build" -D "sdk=$produced_sdk"
+
+# Exercise the curl and OpenSSL version floors in the generated SDK.
+mkdir -p "$tmp_dir/floor-probe"
+cat >"$tmp_dir/floor-probe/CMakeLists.txt" <<'CMAKE'
+cmake_minimum_required(VERSION 3.21)
+project(lonejson_dependency_floor NONE)
+set(CMAKE_SIZEOF_VOID_P 8)
+if(NOT test_builtin_curl_module AND NOT retry_curl_module)
+  set(CMAKE_FIND_PACKAGE_PREFER_CONFIG TRUE)
+endif()
+set(CMAKE_FIND_ROOT_PATH "${CMAKE_PREFIX_PATH}")
+foreach(kind PACKAGE LIBRARY INCLUDE)
+  set(CMAKE_FIND_ROOT_PATH_MODE_${kind} ONLY)
+endforeach()
+if(check_unavailable_curl)
+  if(preload_curl)
+    function(preload_provider)
+      find_package(CURL REQUIRED)
+    endfunction()
+    preload_provider()
+    get_target_property(curl_include CURL::libcurl INTERFACE_INCLUDE_DIRECTORIES)
+    set_target_properties(CURL::libcurl PROPERTIES
+      INTERFACE_INCLUDE_DIRECTORIES "$<BUILD_INTERFACE:${curl_include}>")
+    # Version variables in this scope can describe a different installation.
+    set(CURL_VERSION 8.22.0)
+    find_package(lonejson 0.51.0 EXACT CONFIG REQUIRED)
+  else()
+    find_package(lonejson 0.51.0 EXACT CONFIG REQUIRED OPTIONAL_COMPONENTS curl)
+  endif()
+  if(lonejson_curl_FOUND OR TARGET lonejson::curl OR NOT TARGET lonejson::lonejson)
+    message(FATAL_ERROR "core SDK lookup exposed an unavailable curl facade")
+  endif()
+  if(retry_curl)
+    find_package(lonejson 0.51.0 EXACT CONFIG QUIET COMPONENTS curl)
+    if(lonejson_FOUND OR lonejson_curl_FOUND OR TARGET lonejson::curl)
+      message(FATAL_ERROR "SDK retry exposed an unavailable curl facade")
+    endif()
+    if(recover_curl)
+      add_library(CurlPrerequisite::ready INTERFACE IMPORTED)
+      if(NOT retry_curl_module)
+        find_package(CURL CONFIG REQUIRED)
+      endif()
+      find_package(lonejson 0.51.0 EXACT CONFIG REQUIRED COMPONENTS curl)
+      if(NOT lonejson_curl_FOUND OR NOT TARGET lonejson::curl)
+        message(FATAL_ERROR "SDK rejected curl after the provider recovered")
+      endif()
+    endif()
+  endif()
+  return()
+endif()
+if(test_builtin_curl_module)
+  if(probe_failed_config)
+    set(CURL_NO_CURL_CMAKE TRUE)
+    find_package(CURL MODULE REQUIRED)
+    find_package(CURL CONFIG QUIET)
+    if(CURL_FOUND OR NOT TARGET CURL::libcurl)
+      message(FATAL_ERROR "expected a failed config probe with a working module target")
+    endif()
+  endif()
+  find_package(lonejson 0.51.0 EXACT CONFIG REQUIRED COMPONENTS curl)
+  get_target_property(curl_library CURL::libcurl IMPORTED_LOCATION)
+  if(NOT TARGET lonejson::curl OR NOT curl_library STREQUAL CURL_LIBRARY)
+    message(FATAL_ERROR "SDK did not select the library found by FindCURL")
+  endif()
+  return()
+endif()
+find_package(lonejson 0.51.0 EXACT CONFIG QUIET COMPONENTS curl openssl)
+if(expect_success)
+  if(NOT lonejson_FOUND OR NOT TARGET lonejson::curl OR NOT TARGET lonejson::openssl)
+    message(FATAL_ERROR "compatible facade dependency rejected: ${lonejson_NOT_FOUND_MESSAGE}")
+  endif()
+elseif(lonejson_FOUND)
+  message(FATAL_ERROR "below-floor facade dependency accepted")
+endif()
+CMAKE
+for versions in '7.19.5 3.0.0 yes module' '7.19.4 3.0.0 no module' '7.19.4 3.0.0 no config' \
+  '7.88.1 3.0.0 yes config' '8.0.0 3.0.0 yes config' '8.22.0 3.6.5 yes config' \
+  '8.22.0 2.9.9 no config'; do
+  read -r curl_version openssl_version supported curl_lookup <<<"$versions"
+  providers="$tmp_dir/providers-$curl_version-$openssl_version-$curl_lookup"
+  mkdir -p "$providers/lib/cmake/"{CURL,OpenSSL} "$providers/lib/pkgconfig" "$providers/modules" "$providers/include/curl"
+  printf '#define LIBCURL_VERSION "%s"\n' "$curl_version" >"$providers/include/curl/curlver.h"
+  cmake_packages=("CURL:libcurl:$curl_version" "OpenSSL:openssl:$openssl_version")
+  for package in "${cmake_packages[@]}"; do
+    IFS=: read -r cmake_name pc_name version <<<"$package"
+    target=CURL::libcurl
+    if [[ "$cmake_name" == OpenSSL ]]; then target=OpenSSL::Crypto; fi
+    if [[ "$cmake_name" == CURL && "$curl_lookup" == module ]]; then
+      cat >"$providers/modules/FindCURL.cmake" <<CMAKE
+set(CURL_VERSION_STRING "$version")
+include(FindPackageHandleStandardArgs)
+find_package_handle_standard_args(CURL REQUIRED_VARS CURL_VERSION_STRING VERSION_VAR CURL_VERSION_STRING)
+if(CURL_FOUND AND NOT TARGET CURL::libcurl)
+  add_library(CURL::libcurl INTERFACE IMPORTED)
+  set_target_properties(CURL::libcurl PROPERTIES INTERFACE_INCLUDE_DIRECTORIES "$providers/include")
+endif()
+CMAKE
+    else
+      cat >"$providers/lib/cmake/$cmake_name/${cmake_name}Config.cmake" <<CMAKE
+if(NOT TARGET $target)
+  add_library($target INTERFACE IMPORTED)
+  if("$cmake_name" STREQUAL "CURL")
+    set_target_properties($target PROPERTIES INTERFACE_INCLUDE_DIRECTORIES "$providers/include")
+  endif()
+endif()
+CMAKE
+      cat >"$providers/lib/cmake/$cmake_name/${cmake_name}ConfigVersion.cmake" <<CMAKE
+set(PACKAGE_VERSION "$version")
+if(PACKAGE_FIND_VERSION VERSION_LESS_EQUAL PACKAGE_VERSION)
+  set(PACKAGE_VERSION_COMPATIBLE TRUE)
+endif()
+# Early curl 8 rejects versioned requests for major 7 in Config mode.
+if(PACKAGE_VERSION STREQUAL "8.0.0" AND PACKAGE_FIND_VERSION_MAJOR STREQUAL "7")
+  set(PACKAGE_VERSION_COMPATIBLE FALSE)
+endif()
+CMAKE
+    fi
+    printf 'Name: %s\nDescription: version floor fixture\nVersion: %s\n' "$pc_name" "$version" \
+      >"$providers/lib/pkgconfig/$pc_name.pc"
+  done
+  cmake -S "$tmp_dir/floor-probe" -B "$providers/build" \
+    -D "CMAKE_PREFIX_PATH=$produced_sdk;$providers" -D "CMAKE_MODULE_PATH=$providers/modules" \
+    -D "expect_success=$supported"
+  if [[ "$curl_version" == 7.19.4 ]]; then
+    for preload in OFF ON; do
+      cmake -S "$tmp_dir/floor-probe" -B "$providers/unavailable-curl-$preload" \
+        -D "CMAKE_PREFIX_PATH=$produced_sdk;$providers" -D "CMAKE_MODULE_PATH=$providers/modules" \
+        -D check_unavailable_curl=ON -D "preload_curl=$preload"
+    done
+  fi
+  for flags in '' '--static'; do
+    if PKG_CONFIG_PATH= PKG_CONFIG_LIBDIR="$produced_sdk/lib/pkgconfig:$providers/lib/pkgconfig" \
+        pkg-config $flags --exists lonejson-curl lonejson-oidc lonejson-openssl; then
+      [[ "$supported" == yes ]]
+    else
+      [[ "$supported" == no ]]
+    fi
+  done
+done
+cmake -S "$tmp_dir/floor-probe" -B "$tmp_dir/optional-curl-absent" \
+  -D "CMAKE_PREFIX_PATH=$produced_sdk" -D CMAKE_DISABLE_FIND_PACKAGE_CURL=TRUE \
+  -D check_unavailable_curl=ON
+
+failed_curl="$tmp_dir/failed-curl/lib/cmake/CURL"
+mkdir -p "$failed_curl"
+cat >"$failed_curl/CURLConfig.cmake" <<'CMAKE'
+if(NOT TARGET CURL::libcurl)
+  add_library(CURL::libcurl INTERFACE IMPORTED)
+endif()
+if(below_curl_floor)
+  # This provider reports its version without a direct include directory.
+  set(CURL_VERSION 7.19.4)
+else()
+  set(CURL_VERSION 8.22.0)
+  if(NOT TARGET CurlPrerequisite::ready)
+    set(CURL_FOUND FALSE)
+  endif()
+endif()
+CMAKE
+cmake -S "$tmp_dir/floor-probe" -B "$tmp_dir/optional-curl-discovery-failed" \
+  -D "CMAKE_PREFIX_PATH=$produced_sdk;$tmp_dir/failed-curl" \
+  -D check_unavailable_curl=ON -D retry_curl=ON -D recover_curl=ON
+cmake -S "$tmp_dir/floor-probe" -B "$tmp_dir/optional-curl-below-floor" \
+  -D "CMAKE_PREFIX_PATH=$produced_sdk;$tmp_dir/failed-curl" \
+  -D check_unavailable_curl=ON -D retry_curl=ON -D below_curl_floor=ON
+
+retry_module="$tmp_dir/retry-module"
+mkdir -p "$retry_module"
+cat >"$retry_module/FindCURL.cmake" <<'CMAKE'
+if(NOT TARGET CURL::libcurl)
+  add_library(CURL::libcurl INTERFACE IMPORTED)
+endif()
+set(CURL_VERSION_STRING 7.19.5)
+if(TARGET CurlPrerequisite::ready)
+  set(CURL_FOUND TRUE)
+else()
+  set(CURL_FOUND FALSE)
+endif()
+CMAKE
+cmake -S "$tmp_dir/floor-probe" -B "$tmp_dir/optional-curl-module-recovery" \
+  -D "CMAKE_PREFIX_PATH=$produced_sdk" -D "CMAKE_MODULE_PATH=$retry_module" \
+  -D check_unavailable_curl=ON -D retry_curl=ON -D recover_curl=ON -D retry_curl_module=ON
+
+module_curl="$tmp_dir/module-curl"
+mkdir -p "$module_curl/include/curl"
+printf '#define LIBCURL_VERSION "7.19.5"\n' >"$module_curl/include/curl/curlver.h"
+touch "$module_curl/include/curl/curl.h"
+"$AR" rcs "$module_curl/libcurl.a"
+module_curl_args=(-D test_builtin_curl_module=ON -D "CURL_INCLUDE_DIR=$module_curl/include"
+  -D "CURL_LIBRARY=$module_curl/libcurl.a")
+cmake -S "$tmp_dir/floor-probe" -B "$tmp_dir/builtin-curl-module" \
+  -D "CMAKE_PREFIX_PATH=$produced_sdk;$module_curl" "${module_curl_args[@]}"
+cmake -S "$tmp_dir/floor-probe" -B "$tmp_dir/curl-module-with-failed-config" \
+  -D "CMAKE_PREFIX_PATH=$produced_sdk;$module_curl;$tmp_dir/failed-curl" \
+  -D check_unavailable_curl=ON -D retry_curl=ON "${module_curl_args[@]}"
+cmake -S "$tmp_dir/floor-probe" -B "$tmp_dir/preloaded-module-with-failed-config" \
+  -D "CMAKE_PREFIX_PATH=$produced_sdk;$module_curl;$tmp_dir/failed-curl" \
+  -D probe_failed_config=ON "${module_curl_args[@]}"
+
+header_probe="$tmp_dir/curl-header-probe"
+mkdir -p "$header_probe/curl"
+for version_num in 0x071304 0x071305; do
+  printf '#define LIBCURL_VERSION_NUM %s\ntypedef long curl_off_t;\n' "$version_num" >"$header_probe/curl/curl.h"
+  if printf '#include "lonejson.h"\n' | "$CC" -std=c89 -DLONEJSON_WITH_CURL \
+      -I"$repo_root/include" -I"$header_probe" -x c -fsyntax-only - >"$header_probe/compile.log" 2>&1; then
+    [[ "$version_num" == 0x071305 ]]
+  else
+    [[ "$version_num" == 0x071304 ]]
+    grep -F 'LONEJSON_WITH_CURL requires libcurl 7.19.5 or newer' "$header_probe/compile.log"
+  fi
+done
 
 "$AR" rcs "$dependency_root/lib/libcurl.a"
 "$AR" rcs "$dependency_root/lib/libcrypto.a"
@@ -790,6 +1034,22 @@ tar -C "$tmp_dir/package" -czf \
   "$repo_root" \
   "$dist_dir/lonejson-9.9.9-CHECKSUMS" \
   "$tmp_dir/missing-build-root"
+if "$repo_root/scripts/verify_release_archives.sh" "$repo_root" \
+    "$dist_dir/lonejson-9.9.9-CHECKSUMS" "$tmp_dir/missing-build-root" "$dist_dir" full \
+    >"$tmp_dir/strict-runtime.log" 2>&1; then
+  printf 'full package verification accepted missing runtime state\n' >&2; exit 1
+fi
+grep -F 'Missing configured build for x86_64-linux-gnu' "$tmp_dir/strict-runtime.log"
+sed '/^LONEJSON_CPKT_ROOT:/d' "$build_root/x86_64-linux-gnu-release/CMakeCache.txt" \
+  >"$tmp_dir/no-cpkt.CMakeCache.txt"
+mkdir -p "$tmp_dir/no-cpkt/x86_64-linux-gnu-release"
+cp "$tmp_dir/no-cpkt.CMakeCache.txt" "$tmp_dir/no-cpkt/x86_64-linux-gnu-release/CMakeCache.txt"
+if "$repo_root/scripts/verify_release_archives.sh" "$repo_root" \
+    "$dist_dir/lonejson-9.9.9-CHECKSUMS" "$tmp_dir/no-cpkt" "$dist_dir" full \
+    >"$tmp_dir/strict-cpkt.log" 2>&1; then
+  printf 'full package verification accepted missing facade dependencies\n' >&2; exit 1
+fi
+grep -F 'Missing configured cpkt SDK for x86_64-linux-gnu' "$tmp_dir/strict-cpkt.log"
 
 # The extracted SDK gate must reject a real shared object with a private
 # dynamic export, even when the checksum and metadata are otherwise correct.

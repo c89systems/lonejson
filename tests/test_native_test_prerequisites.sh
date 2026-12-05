@@ -42,7 +42,8 @@ cat >"$work/bin/ctest" <<'SH'
 #!/usr/bin/env bash
 set -euo pipefail
 printf 'ctest %s\n' "$*" >>"$AFL_PREP_EVENTS"
-if [[ "$AFL_PREP_OS:$AFL_PREP_ARCH" == Linux:x86_64 && ! -f "$CPKT_TOOLCHAIN_CACHE/afl-ready" ]]; then
+if [[ "$AFL_PREP_OS:$AFL_PREP_ARCH" == Linux:x86_64 && " $* " == *' --preset debug '* &&
+      ! -f "$CPKT_TOOLCHAIN_CACHE/afl-ready" ]]; then
   printf 'AFL++ policy tests reached an unprepared cache\n' >&2; exit 42
 fi
 SH
@@ -64,7 +65,7 @@ for platform in Linux:x86_64 Darwin:arm64 Linux:aarch64; do
       cat "$work/output" >&2; exit 1
     fi
     grep '^ctest ' "$AFL_PREP_EVENTS" >/dev/null
-    if [[ "$platform" == Linux:x86_64 ]]; then
+    if [[ "$platform" == Linux:x86_64 && "$target" == test* && "$target" != test-host* ]]; then
       [[ $(grep -cx 'afl ensure' "$AFL_PREP_EVENTS") == 1 ]]
       [[ -f "$CPKT_TOOLCHAIN_CACHE/afl-ready" ]]
     else
@@ -75,7 +76,7 @@ for platform in Linux:x86_64 Darwin:arm64 Linux:aarch64; do
   done
 done
 export AFL_PREP_OS=Linux AFL_PREP_ARCH=x86_64
-for target in test test-host test-host-curl; do
+for target in test test-debug; do
   rm -f "$CPKT_TOOLCHAIN_CACHE/afl-ready"
   : >"$AFL_PREP_EVENTS"
   if AFL_PREP_FAIL=1 run_make "$target" >"$work/failed" 2>&1; then

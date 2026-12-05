@@ -67,9 +67,15 @@ if [[ "${#rockspecs[@]}" -ne 1 ]]; then
   exit 1
 fi
 
-"$lua_exec" - "${rockspecs[0]}" <<'LUA'
+versioned_name=${rock_path##*/}
+"$lua_exec" - "${rockspecs[0]}" "${versioned_name#lonejson-}" <<'LUA'
 local spec = {}
 assert(loadfile(arg[1], "t", spec))()
+local expected = arg[2]:match("^(%d+%.%d+%.%d+%-%d+)%.src%.rock$")
+if expected then
+  assert(spec.package == "lonejson" and spec.version == expected,
+         "source rock identity differs from its release filename")
+end
 local url = spec.source and spec.source.url
 assert(type(url) == "string" and
        (url:match("^https://") or url:match("^git%+https://")),

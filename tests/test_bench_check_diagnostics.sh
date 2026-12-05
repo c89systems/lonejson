@@ -106,6 +106,26 @@ chmod +x "$fixture/scripts/"* "$fixture/build/host/lonejson_bench" "$work/bin/cm
 export LONEJSON_BENCH_HOST_ID=fixture PATH="$work/bin:$PATH"
 export BENCH_TEST_REFERENCE="$work/reference"
 cp -R "$fixture" "$BENCH_TEST_REFERENCE"
+: > "$BENCH_TEST_EVENTS"
+if BENCH_TEST_MODE=pass LONEJSON_BENCH_RECONSTRUCT_REFERENCE=0 \
+    bash "$repo_root/scripts/benchmark.sh" check "$fixture" "$work/unauthorized" >"$work/log" 2>&1; then
+  printf 'benchmark prepared a reference source without authorization\n' >&2; exit 1
+fi
+grep -F 'authorize reconstructing the benchmark reference' "$work/log" >/dev/null
+[[ ! -s "$BENCH_TEST_EVENTS" ]]
+export LONEJSON_BENCH_RECONSTRUCT_REFERENCE=1
+bash "$repo_root/scripts/benchmark.sh" check-inputs "$fixture" >"$work/log" 2>&1
+[[ ! -s "$BENCH_TEST_EVENTS" ]]
+if LONEJSON_BENCH_HOST_ID=missing bash "$repo_root/scripts/benchmark.sh" check-inputs "$fixture" >"$work/log" 2>&1; then
+  printf 'benchmark preflight accepted missing baselines\n' >&2; exit 1
+fi
+grep -F 'requires both frozen benchmark baselines for host missing' "$work/log"
+if LONEJSON_BENCH_RECONSTRUCT_REFERENCE=0 \
+    bash "$repo_root/scripts/benchmark.sh" check-inputs "$fixture" >"$work/log" 2>&1; then
+  printf 'benchmark preflight accepted an unauthorized reference build\n' >&2; exit 1
+fi
+grep -F 'authorize reconstructing the benchmark reference' "$work/log"
+[[ ! -s "$BENCH_TEST_EVENTS" ]]
 for mode in preflight-fail reference-fail prepare-fail worker-fail warmup-fail c-fail lua-fail pass; do
   export BENCH_TEST_MODE=$mode
   : > "$BENCH_TEST_EVENTS"

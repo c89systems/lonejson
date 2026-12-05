@@ -185,6 +185,8 @@ Requires: lonejson-jwt
 Cflags: -DLONEJSON_WITH_OIDC
 ")
 
+# The seek callback return codes first shipped in libcurl 7.19.5.
+set(LONEJSON_CURL_MIN_VERSION "7.19.5")
 set(pkgconfig_curl_file "${package_root}/lib/pkgconfig/lonejson-curl.pc")
 file(WRITE "${pkgconfig_curl_file}"
 "prefix=\${pcfiledir}/../..
@@ -195,7 +197,7 @@ includedir=\${prefix}/include
 Name: lonejson-curl
 Description: lonejson libcurl adapter opt-in
 Version: ${LONEJSON_VERSION}
-Requires: lonejson libcurl
+Requires: lonejson, libcurl >= ${LONEJSON_CURL_MIN_VERSION}
 Cflags: -DLONEJSON_WITH_CURL
 ")
 
@@ -258,10 +260,90 @@ if(NOT TARGET lonejson::oidc AND (NOT lonejson_FIND_COMPONENTS OR \"oidc\" IN_LI
   )
 endif()
 
-if(\"curl\" IN_LIST lonejson_FIND_COMPONENTS)
-  find_dependency(CURL)
+set(_lonejson_curl_version \"\")
+if(TARGET CURL::libcurl)
+  get_property(_lonejson_curl_version TARGET CURL::libcurl PROPERTY _LONEJSON_CURL_PROVIDER_VERSION)
 endif()
-if(NOT TARGET lonejson::curl AND (\"curl\" IN_LIST lonejson_FIND_COMPONENTS OR TARGET CURL::libcurl))
+if(\"curl\" IN_LIST lonejson_FIND_COMPONENTS AND
+    (NOT TARGET CURL::libcurl OR _lonejson_curl_version MATCHES \"^FAILED_\"))
+  # Early curl 8 configs reject versioned requests for major 7.
+  if(_lonejson_curl_version MATCHES \"^FAILED_(CONFIG|MODULE)$\")
+    # Retry the original mode. Another provider may reuse the failed target.
+    set(_lonejson_curl_mode \"\${CMAKE_MATCH_1}\")
+    find_package(CURL QUIET \${_lonejson_curl_mode})
+  else()
+    find_file(_lonejson_curl_find_module FindCURL.cmake PATHS \${CMAKE_MODULE_PATH}
+      NO_DEFAULT_PATH NO_CMAKE_FIND_ROOT_PATH)
+    if(NOT CMAKE_FIND_PACKAGE_PREFER_CONFIG AND (CURL_NO_CURL_CMAKE OR _lonejson_curl_find_module))
+      set(_lonejson_curl_mode MODULE)
+      find_package(CURL QUIET MODULE)
+    else()
+      # The stock FindCURL tries Config mode first. Keep its fallback separate
+      # so a failed config cannot leave a target for FindCURL to reuse.
+      set(_lonejson_curl_mode CONFIG)
+      find_package(CURL QUIET CONFIG)
+      if(NOT CURL_FOUND AND NOT TARGET CURL::libcurl)
+        set(_lonejson_curl_mode MODULE)
+        find_package(CURL QUIET MODULE)
+      endif()
+    endif()
+    unset(_lonejson_curl_find_module CACHE)
+  endif()
+  if(NOT CURL_FOUND)
+    set(_lonejson_curl_version \"FAILED_\${_lonejson_curl_mode}\")
+  elseif(CURL_VERSION)
+    set(_lonejson_curl_version \"\${CURL_VERSION}\")
+  else()
+    set(_lonejson_curl_version \"\${CURL_VERSION_STRING}\")
+  endif()
+  unset(_lonejson_curl_mode)
+  if(TARGET CURL::libcurl)
+    # Keep discovery results with the target, even if the caller changes scope.
+    get_target_property(_lonejson_curl_target CURL::libcurl ALIASED_TARGET)
+    if(NOT _lonejson_curl_target)
+      set(_lonejson_curl_target CURL::libcurl)
+    endif()
+    set_property(TARGET \"\${_lonejson_curl_target}\" PROPERTY _LONEJSON_CURL_PROVIDER_VERSION \"\${_lonejson_curl_version}\")
+    unset(_lonejson_curl_target)
+  endif()
+endif()
+if(TARGET CURL::libcurl AND NOT _lonejson_curl_version MATCHES \"^FAILED_\")
+  # A preloaded target can outlive the scope that resolved its version.
+  # Its headers identify the provider without another package search.
+  get_target_property(_lonejson_curl_includes CURL::libcurl INTERFACE_INCLUDE_DIRECTORIES)
+  foreach(_lonejson_curl_include IN LISTS _lonejson_curl_includes)
+    if(_lonejson_curl_include MATCHES \"^[$]<BUILD(_LOCAL)?_INTERFACE:([^<>]+)>$\")
+      set(_lonejson_curl_include \"\${CMAKE_MATCH_2}\")
+    endif()
+    set(_lonejson_curl_header \"\${_lonejson_curl_include}/curl/curlver.h\")
+    if(EXISTS \"\${_lonejson_curl_header}\")
+      file(STRINGS \"\${_lonejson_curl_header}\" _lonejson_curl_define
+        REGEX \"^#define[ \t]+LIBCURL_VERSION[ \t]+\" LIMIT_COUNT 1)
+      if(_lonejson_curl_define)
+        string(REGEX MATCH \"[0-9]+[.][0-9]+[.][0-9]+\" _lonejson_curl_version
+          \"\${_lonejson_curl_define}\")
+        break()
+      endif()
+    endif()
+  endforeach()
+  unset(_lonejson_curl_includes)
+  unset(_lonejson_curl_include)
+  unset(_lonejson_curl_header)
+  unset(_lonejson_curl_define)
+  if(_lonejson_curl_version AND _lonejson_curl_version VERSION_LESS ${LONEJSON_CURL_MIN_VERSION})
+    set(lonejson_curl_FOUND FALSE)
+  endif()
+else()
+  set(lonejson_curl_FOUND FALSE)
+endif()
+unset(_lonejson_curl_version)
+if(lonejson_FIND_REQUIRED_curl AND NOT lonejson_curl_FOUND)
+  set(lonejson_FOUND FALSE)
+  set(lonejson_NOT_FOUND_MESSAGE
+    \"The lonejson curl component requires libcurl ${LONEJSON_CURL_MIN_VERSION} or newer with the CURL::libcurl target.\")
+  return()
+endif()
+if(lonejson_curl_FOUND AND NOT TARGET lonejson::curl)
   add_library(lonejson::curl INTERFACE IMPORTED)
   set_target_properties(lonejson::curl PROPERTIES
     INTERFACE_COMPILE_DEFINITIONS LONEJSON_WITH_CURL

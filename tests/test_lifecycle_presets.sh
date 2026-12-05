@@ -99,7 +99,7 @@ mkdir -p "$repo_root/build"
 fixture=$(mktemp -d "$repo_root/build/preset-selection.XXXXXX")
 trap 'rm -rf -- "$fixture"' EXIT
 cp "$presets" "$fixture/CMakePresets.json"
-for preset in debug asan tsan x86_64-linux-gnu-release host-curl arm64-apple-darwin-release; do
+for preset in debug asan tsan x86_64-linux-gnu-release host host-curl debug-curl arm64-apple-darwin-release; do
   mkdir -p "$fixture/build/$preset"
   cat >"$fixture/build/$preset/CTestTestfile.cmake" <<'TESTS'
 add_test(runtime cmake -E true)
@@ -124,17 +124,24 @@ else
   fi
   grep -E 'disabled.*preset' "$fixture/darwin" >/dev/null
 fi
-for preset in asan tsan x86_64-linux-gnu-release; do
+for preset in asan tsan x86_64-linux-gnu-release host host-curl debug-curl; do
   (cd "$fixture" && ctest --preset "$preset" --show-only=json-v1) >"$fixture/selected"
   grep -F '"name" : "runtime"' "$fixture/selected" >/dev/null
-  ! grep -F '"name" : "policy"' "$fixture/selected"
-  ! grep -F '"name" : "service"' "$fixture/selected"
+  if grep -E '"name" : "(policy|service)"' "$fixture/selected"; then
+    printf '%s unexpectedly selects policy or service tests\n' "$preset" >&2
+    exit 1
+  fi
 done
 (cd "$fixture" && ctest --preset debug --show-only=json-v1) >"$fixture/selected"
 grep -F '"name" : "runtime"' "$fixture/selected" >/dev/null
 grep -F '"name" : "policy"' "$fixture/selected" >/dev/null
-! grep -F '"name" : "service"' "$fixture/selected"
+if grep -F '"name" : "service"' "$fixture/selected"; then
+  printf 'debug unexpectedly selects service tests\n' >&2
+  exit 1
+fi
 (cd "$fixture" && ctest --preset e2e --show-only=json-v1) >"$fixture/selected"
 grep -F '"name" : "service"' "$fixture/selected" >/dev/null
-! grep -F '"name" : "runtime"' "$fixture/selected"
-! grep -F '"name" : "policy"' "$fixture/selected"
+if grep -E '"name" : "(runtime|policy)"' "$fixture/selected"; then
+  printf 'e2e unexpectedly selects runtime or policy tests\n' >&2
+  exit 1
+fi

@@ -1,6 +1,25 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+require_command() {
+  if ! command -v "$1" >/dev/null 2>&1; then
+    printf 'missing required command: %s\n' "$1" >&2
+    exit 1
+  fi
+}
+
+require_verification_tools() {
+  local tool
+  for tool in sha256sum tar gzip grep realpath strings file; do
+    require_command "$tool"
+  done
+}
+
+if [[ $# == 1 && "$1" == --check-tools ]]; then
+  require_verification_tools
+  exit 0
+fi
+
 workspace_root="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)"
 mkdir -p "$workspace_root/build"
 
@@ -25,13 +44,6 @@ checksums_name=${checksums##*/}
 tmp_dir="$(mktemp -d "$workspace_root/build/verify_release_artifacts.XXXXXX")"
 trap 'rm -rf "$tmp_dir"' EXIT
 
-require_command() {
-  if ! command -v "$1" >/dev/null 2>&1; then
-    printf 'missing required command: %s\n' "$1" >&2
-    exit 1
-  fi
-}
-
 fail_artifact() {
   local artifact=$1
   local path=$2
@@ -41,13 +53,7 @@ fail_artifact() {
   exit 1
 }
 
-require_command sha256sum
-require_command tar
-require_command gzip
-require_command grep
-require_command realpath
-require_command strings
-require_command file
+require_verification_tools
 
 (cd "$dist_dir" && sha256sum -c "$checksums" >/dev/null)
 

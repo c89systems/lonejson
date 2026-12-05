@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Rationale: test-all must retain the required native Valgrind gate while
-# preserving an explicit skip only for optional TSan support.
+# TSan and Valgrind are required in native hardening.
 
 repo_root=$1
 
@@ -17,6 +16,13 @@ printf '%s\n' "$tsan_only" | grep -E '(^|[[:space:]])make[[:space:]]+valgrind($|
 
 hardening_dry_run=$(make -C "$repo_root" -n prerelease-hardening LONEJSON_HAVE_TSAN=0)
 printf '%s\n' "$hardening_dry_run" | grep -E '(^|[[:space:]])make[[:space:]]+bench-check($|[[:space:]])' >/dev/null
+for plan in "$without_support" "$hardening_dry_run"; do
+  printf '%s\n' "$plan" | awk '
+    /benchmark[.]sh check-inputs / { checked = 1 }
+    /time_step[.]sh / { exit !checked }
+    END { if (!checked) exit 1 }
+  '
+done
 
 asan_dry_run=$(make -C "$repo_root" -n asan)
 printf '%s\n' "$asan_dry_run" | grep -F 'lonejson_lua_(target' >/dev/null
@@ -31,6 +37,7 @@ printf '%s\n' "$valgrind_dry_run" | grep -F -- "-T MemCheck" >/dev/null
 printf '%s\n' "$valgrind_dry_run" | grep -F 'lonejson_curl_rewind_tests' >/dev/null
 printf '%s\n' "$valgrind_dry_run" | grep -F 'lonejson_lua_target_runner' >/dev/null
 printf '%s\n' "$valgrind_dry_run" | grep -F 'lua_target_tests' >/dev/null
+printf '%s\n' "$valgrind_dry_run" | grep -F 'lua_fuzz_tests' >/dev/null
 printf '%s\n' "$valgrind_dry_run" | grep -F 'lonejson_bench' >/dev/null
 printf '%s\n' "$valgrind_dry_run" | grep -F 'bench_ownership_' >/dev/null
 
@@ -91,7 +98,10 @@ for phase in configure build test; do
   [[ $(wc -l <"$TSAN_GATE_EVENTS") == "$expected" ]]
 done
 : >"$TSAN_GATE_EVENTS"
-PATH="$work/bin:$PATH" make -s -C "$repo_root" tsan LONEJSON_HAVE_TSAN=0
+if PATH="$work/bin:$PATH" make -s -C "$repo_root" tsan LONEJSON_HAVE_TSAN=0 >"$work/unsupported" 2>&1; then
+  printf 'required TSan accepted an unsupported toolchain\n' >&2; exit 1
+fi
+grep -F 'ThreadSanitizer is required' "$work/unsupported" >/dev/null
 [[ ! -s "$TSAN_GATE_EVENTS" ]]
 if PATH="$work/bin:$PATH" make -s -C "$repo_root" tsan LONEJSON_HAVE_TSAN=invalid >"$work/invalid" 2>&1; then
   printf 'invalid TSan support setting supplied a skip\n' >&2; exit 1

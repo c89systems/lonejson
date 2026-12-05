@@ -1,6 +1,3 @@
-if(NOT DEFINED LONEJSON_BINARY_DIR)
-  message(FATAL_ERROR "LONEJSON_BINARY_DIR is required")
-endif()
 if(NOT DEFINED LONEJSON_RELEASE_VERSION)
   message(FATAL_ERROR "LONEJSON_RELEASE_VERSION is required")
 endif()
@@ -22,17 +19,6 @@ function(lonejson_extract_macro out_var content macro_name)
   endif()
   set(${out_var} "${CMAKE_MATCH_1}" PARENT_SCOPE)
 endfunction()
-
-execute_process(
-  COMMAND "${CMAKE_COMMAND}" --build "${LONEJSON_BINARY_DIR}"
-          --target generate-single-header
-  RESULT_VARIABLE build_status
-  OUTPUT_VARIABLE build_out
-  ERROR_VARIABLE build_err)
-if(NOT build_status EQUAL 0)
-  message(FATAL_ERROR
-          "generate-single-header build failed:\n${build_out}\n${build_err}")
-endif()
 
 if(NOT EXISTS "${LONEJSON_SINGLE_HEADER_RELEASE_GZ}")
   message(FATAL_ERROR

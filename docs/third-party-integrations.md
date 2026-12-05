@@ -22,8 +22,9 @@ OpenSSL must not be advertised as a core SDK build input.
 
 ## Providers and optional features
 
-- `LONEJSON_WITH_CURL` enables curl-compatible callback helpers. The application
-  owns its libcurl handles and links curl if it chooses that transport.
+- `LONEJSON_WITH_CURL` enables curl-compatible callback helpers using libcurl
+  7.19.5 or newer. The application owns its libcurl handles and links curl if it
+  chooses that transport.
 - `LONEJSON_WITH_JWT` enables JWT, JWK, JWKS and claim-policy APIs.
 - `LONEJSON_WITH_OIDC` enables OAuth2/OIDC orchestration and requires JWT.
 - `LONEJSON_WITH_OPENSSL` enables the optional OpenSSL auth-provider adapter.
@@ -48,6 +49,27 @@ The OpenSSL adapter may accept opaque OpenSSL-owned objects such as an
 Binary SDK releases enable the full curl/OpenSSL/JWT/OIDC surface while keeping
 core linking independent. Disabling a release feature to hide dependency leakage,
 or adding a second mandatory adapter library, violates this contract.
+
+## CMake curl discovery
+
+LoneJSON accepts both CMake module and package-config providers. Optional curl
+discovery keeps the core available when CMake reports a missing provider or
+a version below 7.19.5. A provider configuration that stops CMake with a fatal
+error, such as a package with a missing required dependency, must be repaired by
+the provider or avoided by selecting only the core SDK. If a lookup started by
+LoneJSON fails, request the curl component again once the provider's
+dependencies are available.
+
+A caller that supplies `CURL::libcurl` is responsible for a usable target.
+CMake's package lookup variables may describe a different search, so LoneJSON
+uses the supplied target and checks its headers when available.
+
+CMake checks the version reported by discovery or by the headers on the selected
+target's include path. Consumers may also supply targets whose headers are exposed
+only through transitive or configuration-dependent paths. In that case the
+public header enforces the minimum against the actual headers at compile time.
+This preserves support for consumer-owned curl targets without requiring their
+build to expose version metadata during configuration.
 
 ## Verification and new integrations
 

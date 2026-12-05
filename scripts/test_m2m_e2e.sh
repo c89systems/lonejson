@@ -2,7 +2,7 @@
 set -euo pipefail
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-build_dir=${LONEJSON_E2E_BUILD_DIR:-$repo_root/build/host-curl}
+build_dir=${LONEJSON_E2E_BUILD_DIR:-$repo_root/build/debug-curl}
 server_port=${LONEJSON_M2M_E2E_SERVER_PORT:-0}
 run_dir=
 server_log=
@@ -54,7 +54,7 @@ require_command curl
 require_command cmake
 
 if [[ ! -x "$build_dir/lonejson_m2m_fixture_server" ]]; then
-  printf 'missing build/host-curl/lonejson_m2m_fixture_server; run make test-m2m-e2e\n' >&2
+  printf 'missing %s/lonejson_m2m_fixture_server; run make test-m2m-e2e\n' "$build_dir" >&2
   exit 1
 fi
 

@@ -27,4 +27,4 @@ cmake "-DLONEJSON_ROOT=$repo_root" "-DLONEJSON_VERSION=$version" \
   -DVERIFY_ONLY=ON "-DLONEJSON_RELEASE_TARGETS=$LONEJSON_RELEASE_TARGETS" \
   -P "$repo_root/cmake/package_checksums.cmake"
 "$repo_root/scripts/verify_release_artifacts.sh" "$repo_root" "$checksums" "$dist_dir" "$scope"
-exec "$repo_root/scripts/verify_release_archives.sh" "$repo_root" "$checksums" "" "$dist_dir"
+exec "$repo_root/scripts/verify_release_archives.sh" "$repo_root" "$checksums" "" "$dist_dir" "$scope"

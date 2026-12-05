@@ -51,11 +51,13 @@ cmp "$work/payload" "$published/first.tar.gz"
 : >"$work/requests"
 acquire renamed.zip different-url source-two
 [[ ! -s "$work/requests" ]]
+[[ ! -e "$published/renamed.zip" ]]
 printf 'corrupt cache entry' >"$published/renamed.zip"
 acquire renamed.zip different-url source-three
 [[ ! -s "$work/requests" ]]
-cmp "$work/payload" "$published/renamed.zip"
-rm "$published/first.tar.gz" "$published/renamed.zip"
+[[ ! -e "$published/renamed.zip" ]]
+cmp "$work/payload" "$published/first.tar.gz"
+rm "$published/first.tar.gz"
 for name in .hidden.tmp transfer.tmp.123 transfer.part-123 transfer.tmp; do
   cp "$work/payload" "$published/$name"
 done
