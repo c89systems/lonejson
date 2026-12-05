@@ -294,6 +294,28 @@ static int consumer_protocol_receivers(void) {
   return valid ? 0 : 1;
 }
 
+static int consumer_object_stream(void) {
+  static const char json[] = "{\"name\":\"Alice\",\"age\":37,\"active\":true}";
+  lonejson_buffer_reader reader;
+  lonejson_stream *stream;
+  lonejson_error error;
+  consumer_person person;
+  int parsed;
+
+  lonejson_buffer_reader_init(&reader, json, sizeof(json) - 1u);
+  stream =
+      lonejson_stream_open_reader(consumer_runtime(), &consumer_person_map,
+                                  lonejson_buffer_reader_read, &reader, &error);
+  if (stream == NULL)
+    return 1;
+  parsed =
+      lonejson_stream_next(stream, &person, &error) == LONEJSON_STREAM_OBJECT &&
+      strcmp(person.name, "Alice") == 0 && person.age == 37 && person.active &&
+      lonejson_stream_next(stream, &person, &error) == LONEJSON_STREAM_EOF;
+  lonejson_stream_close(stream);
+  return parsed ? 0 : 1;
+}
+
 int main(void) {
   static const char json[] =
       "{\"person\":{\"name\":\"Alice\",\"age\":37,\"active\":true},"
@@ -324,7 +346,7 @@ int main(void) {
 
   lonejson_init(consumer_runtime(), &consumer_log_map, &log_record, NULL);
   lonejson_error_init(&error);
-  if (consumer_protocol_receivers() != 0)
+  if (consumer_protocol_receivers() != 0 || consumer_object_stream() != 0)
     return 1;
   if (lonejson_array_stream_set_record_reuse(NULL, 1, &error) !=
       LONEJSON_STATUS_INVALID_ARGUMENT) {
