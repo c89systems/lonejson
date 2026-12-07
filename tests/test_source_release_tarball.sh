@@ -81,7 +81,6 @@ require_file devenv.yaml.in
 require_file devenv/nginx/nginx.conf
 require_file scripts/devenv.sh
 require_file scripts/render_devenv.cmake
-require_file tests/test_devenv.sh
 require_file tests/test_devenv_ownership.sh
 require_file include/lonejson.h
 require_file scripts/bench_host_id.sh

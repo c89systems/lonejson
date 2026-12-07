@@ -143,6 +143,13 @@ file(WRITE "${dependencies_file}"
   ]
 }")
 
+# Record the first released version of the current ABI. Until the floor for a
+# new ABI is recorded, versioned requests must start at the packaged version.
+set(abi_first_release "${LONEJSON_VERSION}")
+if(LONEJSON_ABI_VERSION STREQUAL "29" AND LONEJSON_VERSION VERSION_GREATER_EQUAL "0.49.0")
+  set(abi_first_release "0.49.0")
+endif()
+
 set(pkgconfig_file "${package_root}/lib/pkgconfig/lonejson.pc")
 file(WRITE "${pkgconfig_file}"
 "prefix=\${pcfiledir}/../..
@@ -167,7 +174,7 @@ includedir=\${prefix}/include
 Name: lonejson-jwt
 Description: lonejson JWT/JWK/JWKS public API opt-in
 Version: ${LONEJSON_VERSION}
-Requires: lonejson
+Requires: lonejson >= ${abi_first_release}
 Cflags: -DLONEJSON_WITH_JWT
 ")
 
@@ -181,7 +188,7 @@ includedir=\${prefix}/include
 Name: lonejson-oidc
 Description: lonejson OAuth2/OIDC public API opt-in
 Version: ${LONEJSON_VERSION}
-Requires: lonejson-jwt
+Requires: lonejson >= ${abi_first_release}, lonejson-jwt >= ${abi_first_release}
 Cflags: -DLONEJSON_WITH_OIDC
 ")
 
@@ -197,7 +204,7 @@ includedir=\${prefix}/include
 Name: lonejson-curl
 Description: lonejson libcurl adapter opt-in
 Version: ${LONEJSON_VERSION}
-Requires: lonejson, libcurl >= ${LONEJSON_CURL_MIN_VERSION}
+Requires: lonejson >= ${abi_first_release}, libcurl >= ${LONEJSON_CURL_MIN_VERSION}
 Cflags: -DLONEJSON_WITH_CURL
 ")
 
@@ -211,7 +218,7 @@ includedir=\${prefix}/include
 Name: lonejson-openssl
 Description: lonejson OpenSSL auth provider opt-in
 Version: ${LONEJSON_VERSION}
-Requires: lonejson-jwt openssl >= 3.0
+Requires: lonejson >= ${abi_first_release}, lonejson-jwt >= ${abi_first_release}, openssl >= 3.0
 Cflags: -DLONEJSON_WITH_OPENSSL
 ")
 
@@ -383,12 +390,6 @@ write_basic_package_version_file("${cmake_version_file}"
   VERSION "${LONEJSON_VERSION}"
   COMPATIBILITY AnyNewerVersion)
 
-# Record the first released version of the current ABI. Until the floor for a
-# new ABI is recorded, versioned requests must start at the packaged version.
-set(abi_first_release "${LONEJSON_VERSION}")
-if(LONEJSON_ABI_VERSION STREQUAL "29" AND LONEJSON_VERSION VERSION_GREATER_EQUAL "0.49.0")
-  set(abi_first_release "0.49.0")
-endif()
 file(READ "${cmake_version_file}" cmake_standard_version_check)
 file(WRITE "${cmake_version_file}"
 "if(PACKAGE_FIND_VERSION_COUNT GREATER 0 AND

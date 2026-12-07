@@ -242,7 +242,7 @@ help:
 		'make package                Build and verify release packages incrementally.' \
 		'make prerelease-artifacts   Compatibility alias for make release-matrix.' \
 		'make package-source         Build the source-only release tarball in dist/.' \
-		'make package-source-smoke   Unpack the source release tarball into a temp tree, then run host C/Lua tests and Lua artifact packaging there.' \
+		'make package-source-smoke   Rebuild the extracted source tarball and run its host C and Lua tests.' \
 		'make package-checksums      Generate release checksums for existing dist artifacts.' \
 		'make package-single-header  Build the version-stamped standalone-header artifact in dist/.' \
 		'make release-lua-artifacts  Build the standalone Lua source package, release rockspec, and source rock in dist/.' \

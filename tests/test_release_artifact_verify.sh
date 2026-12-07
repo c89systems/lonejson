@@ -2,6 +2,7 @@
 set -euo pipefail
 
 workspace_root="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)"
+"$workspace_root/scripts/require_build_workspace.sh" "$workspace_root/build/release-artifact-check"
 mkdir -p "$workspace_root/build"
 
 # Rationale: checksum-listed release artifacts are the upload set and must fail
@@ -234,6 +235,40 @@ if descriptor=$("$repo_root/scripts/cpkt-toolchains.sh" discover arm64-apple-dar
       grep -q 'non-relocatable.*Mach-O loader metadata' "$tmp_dir/darwin-$mode.log"
     fi
   done
+
+  # Exercise the SDK's dylib check with real Mach-O load commands.
+  mkdir "$tmp_dir/darwin-dylibs"
+  printf 'int dependency(void) { return 0; }\n' >"$tmp_dir/dependency.c"
+  printf 'int dependency(void); int probe(void) { return dependency(); }\n' >"$tmp_dir/dylib-probe.c"
+  darwin_link=(env "PATH=$(dirname -- "$ld"):$PATH" "$cc" "--ld-path=$ld"
+    -Wall -Wextra -Werror -Wl,-fatal_warnings -dynamiclib)
+  dylibs="$tmp_dir/darwin-dylibs"
+  "${darwin_link[@]}" -Wl,-install_name,@rpath/liblonejson.29.dylib \
+    "$tmp_dir/dependency.c" -o "$dylibs/valid.dylib"
+  "${darwin_link[@]}" -Wl,-install_name,liblonejson.29.dylib \
+    "$tmp_dir/dependency.c" -o "$dylibs/bare.dylib"
+  "${darwin_link[@]}" -Wl,-install_name,/opt/lonejson/foreign.dylib \
+    "$tmp_dir/dependency.c" -o "$dylibs/foreign.dylib"
+  "${darwin_link[@]}" -Wl,-install_name,@rpath/liblonejson.29.dylib \
+    "$tmp_dir/dylib-probe.c" "$dylibs/foreign.dylib" -o "$dylibs/with-foreign-dependency.dylib"
+  "${darwin_link[@]}" -Wl,-install_name,@rpath/liblonejson.29.dylib -Wl,-rpath,/opt/lonejson/lib \
+    "$tmp_dir/dependency.c" -o "$dylibs/absolute-rpath.dylib"
+  check_dylib() {
+    "$repo_root/scripts/check_darwin_macho_metadata.sh" \
+      "$repo_root" "$dylibs" arm64-apple-darwin "$dylibs/$1"
+  }
+  reject_dylib() {
+    local name=$1 diagnostic=$2
+    if check_dylib "$name" >"$dylibs/$name.log" 2>&1; then
+      printf 'SDK verification accepted invalid Darwin dylib %s\n' "$name" >&2
+      exit 1
+    fi
+    grep -F "$diagnostic" "$dylibs/$name.log"
+  }
+  check_dylib valid.dylib
+  reject_dylib bare.dylib 'non-rpath Darwin install name'
+  reject_dylib with-foreign-dependency.dylib 'non-system absolute Darwin dependency'
+  reject_dylib absolute-rpath.dylib 'non-loader-relative Darwin rpath'
 else
   echo 'SKIP: Mach-O loader regression requires installed osxcross'
 fi

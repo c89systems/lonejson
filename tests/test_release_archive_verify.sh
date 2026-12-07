@@ -915,6 +915,50 @@ CMAKE
     fi
   done
 done
+
+# Use the packaged facades against compatible and older sibling metadata.
+sibling_pc="$tmp_dir/sibling-pkgconfig"
+mkdir "$sibling_pc"
+provider_pc="$tmp_dir/providers-8.22.0-3.6.5-config/lib/pkgconfig"
+for sibling_case in core jwt historical-jwt; do
+  case "$sibling_case" in
+    core)
+      dependency=lonejson
+      facades=(lonejson-curl lonejson-jwt)
+      ;;
+    jwt)
+      dependency=lonejson-jwt
+      facades=(lonejson-oidc lonejson-openssl)
+      ;;
+    historical-jwt)
+      # Released ABI 29 JWT metadata did not constrain its core dependency.
+      sed -e 's/^Version: .*/Version: 0.49.0/' -e 's/^Requires: .*/Requires: lonejson/' \
+        "$produced_sdk/lib/pkgconfig/lonejson-jwt.pc" >"$sibling_pc/lonejson-jwt.pc"
+      dependency=lonejson
+      facades=(lonejson-oidc lonejson-openssl)
+      ;;
+  esac
+  for sibling_version in 0.48.0 0.49.0; do
+    sed "s/^Version: .*/Version: $sibling_version/" \
+      "$produced_sdk/lib/pkgconfig/$dependency.pc" >"$sibling_pc/$dependency.pc"
+    for flags in '' '--static'; do
+      for facade in "${facades[@]}"; do
+        if PKG_CONFIG_PATH= PKG_CONFIG_LIBDIR="$sibling_pc:$produced_sdk/lib/pkgconfig:$provider_pc" \
+            pkg-config $flags --exists "$facade"; then
+          if [[ "$sibling_version" == 0.48.0 ]]; then
+            printf '%s accepted unsupported %s %s\n' "$facade" "$dependency" "$sibling_version" >&2
+            exit 1
+          fi
+        elif [[ "$sibling_version" == 0.49.0 ]]; then
+          printf '%s rejected supported %s %s\n' "$facade" "$dependency" "$sibling_version" >&2
+          exit 1
+        fi
+      done
+    done
+  done
+  rm "$sibling_pc/$dependency.pc"
+done
+
 cmake -S "$tmp_dir/floor-probe" -B "$tmp_dir/optional-curl-absent" \
   -D "CMAKE_PREFIX_PATH=$produced_sdk" -D CMAKE_DISABLE_FIND_PACKAGE_CURL=TRUE \
   -D check_unavailable_curl=ON

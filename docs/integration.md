@@ -68,7 +68,8 @@ target_link_libraries(app PRIVATE lonejson::lonejson)
 
 ABI 29 starts at `0.49.0`. A version range must start at a supported release
 in the same ABI and include the installed version. `EXACT` requests a
-specific SDK release. The package exports `lonejson_ABI_VERSION`.
+specific SDK release. The package exports `lonejson_ABI_VERSION`. The adapter
+pkg-config files use the same ABI floor for their LoneJSON dependencies.
 
 curl integration remains optional at compile time. When you want the curl
 adapter declarations with packaged CMake metadata, request and link the

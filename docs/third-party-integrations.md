@@ -54,7 +54,9 @@ or adding a second mandatory adapter library, violates this contract.
 
 LoneJSON accepts both CMake module and package-config providers. Optional curl
 discovery keeps the core available when CMake reports a missing provider or
-a version below 7.19.5. A provider configuration that stops CMake with a fatal
+a version below 7.19.5. Discovery itself uses an unversioned request because
+early curl 8 package configurations reject a request starting at major 7.
+A provider configuration that stops CMake with a fatal
 error, such as a package with a missing required dependency, must be repaired by
 the provider or avoided by selecting only the core SDK. If a lookup started by
 LoneJSON fails, request the curl component again once the provider's

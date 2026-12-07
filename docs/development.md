@@ -24,8 +24,9 @@ direct CMake users first run `make deps-host` or `make deps-<target>`.
 
 `finalize-slice` formats maintained sources before building the core, resumable
 visitor, map-cache, short-name and link-test targets. Commit those formatted
-sources normally. It omits examples and repository-wide policy fixtures; run
-matching lifecycle and packaging fixtures when changing those surfaces.
+sources normally. For lifecycle changes, run the affected Make entrypoint and
+inspect its actual CTest results or package output. For source packaging changes,
+`make package-source-smoke` exercises the extracted release tree.
 
 Run operations serially with stable sources, configuration and prepared tool
 collections. The terminal or job runner owns whole-job cancellation. Make defaults

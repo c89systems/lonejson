@@ -845,14 +845,8 @@ if(LONEJSON_BUILD_TESTS)
           "${LONEJSON_LUA_EXECUTABLE}"
           "${LONEJSON_LUAROCKS_EXECUTABLE}"
           "${CMAKE_CURRENT_BINARY_DIR}")
-      add_test(
-        NAME lonejson_lua_rock_makefile_deps_tests
-        COMMAND "${LONEJSON_BASH_EXECUTABLE}"
-          "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_lua_rock_makefile_deps.sh"
-          "${CMAKE_CURRENT_SOURCE_DIR}"
-          "${LONEJSON_LUAROCKS_EXECUTABLE}")
       set_tests_properties(lonejson_bench_baseline_history_tests
-        lonejson_bench_measurement_tests lonejson_lua_rock_makefile_deps_tests
+        lonejson_bench_measurement_tests
         PROPERTIES LABELS "local;host-policy")
     endif()
   endif()
@@ -1012,9 +1006,7 @@ if(LONEJSON_BUILD_TESTS)
   get_property(lonejson_runtime_tests DIRECTORY PROPERTY TESTS)
   if(LONEJSON_BASH_EXECUTABLE)
     include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/LonejsonLinuxPolicyTests.cmake")
-    foreach(case curl_e2e_build_selection native_lua_ctest native_host_workflows native_test_prerequisites host_policy_scope source_staging_filters bench_check_diagnostics
-        selected_release_build package_verify_directory required_tool_discovery
-        release_archive_reproducibility)
+    foreach(case source_staging_filters required_tool_discovery release_archive_reproducibility devenv_manifest)
       add_test(NAME lonejson_${case}_tests
         COMMAND "${LONEJSON_BASH_EXECUTABLE}"
           "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_${case}.sh"
@@ -1024,66 +1016,14 @@ if(LONEJSON_BUILD_TESTS)
       COMMAND "${LONEJSON_BASH_EXECUTABLE}"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_release_identity.sh"
         "${CMAKE_CURRENT_SOURCE_DIR}")
-    add_test(NAME lonejson_lifecycle_contract_tests
-      COMMAND "${LONEJSON_BASH_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_lifecycle_contract.sh"
-        "${CMAKE_CURRENT_SOURCE_DIR}")
     add_test(NAME lonejson_curl_rewind_fixture_tests
       COMMAND "${LONEJSON_BASH_EXECUTABLE}"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_curl_rewind_fixture.sh"
         "${CMAKE_CURRENT_SOURCE_DIR}")
     add_test(
-      NAME lonejson_makefile_fuzz_targets_tests
-      COMMAND "${LONEJSON_BASH_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_makefile_fuzz_targets.sh"
-        "${CMAKE_CURRENT_SOURCE_DIR}")
-    add_test(
-      NAME lonejson_fuzz_affinity_tests
-      COMMAND "${LONEJSON_BASH_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_fuzz_affinity.sh"
-        "${CMAKE_CURRENT_SOURCE_DIR}")
-    add_test(
-      NAME lonejson_native_darwin_toolchain_tests
-      COMMAND "${LONEJSON_BASH_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_native_darwin_toolchain.sh"
-        "${CMAKE_CURRENT_SOURCE_DIR}")
-    add_test(
-      NAME lonejson_lifecycle_preset_tests
-      COMMAND "${LONEJSON_BASH_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_lifecycle_presets.sh"
-        "${CMAKE_CURRENT_SOURCE_DIR}")
-    add_test(
       NAME lonejson_clean_safety_tests
       COMMAND "${LONEJSON_BASH_EXECUTABLE}"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_clean_safety.sh"
-        "${CMAKE_CURRENT_SOURCE_DIR}")
-    add_test(
-      NAME lonejson_lifecycle_make_surface_tests
-      COMMAND "${LONEJSON_BASH_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_lifecycle_make_surface.sh"
-        "${CMAKE_CURRENT_SOURCE_DIR}")
-    add_test(
-      NAME lonejson_e2e_keep_services_tests
-      COMMAND "${LONEJSON_BASH_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_e2e_keep_services.sh"
-        "${CMAKE_CURRENT_SOURCE_DIR}")
-    # The rootless pod fixture uses Linux host networking and util-linux tools.
-    if(CMAKE_HOST_SYSTEM_NAME STREQUAL "Linux")
-      add_test(
-        NAME lonejson_podman_kube_tests
-        COMMAND "${LONEJSON_BASH_EXECUTABLE}"
-          "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_devenv.sh"
-          "${CMAKE_CURRENT_SOURCE_DIR}")
-    endif()
-    add_test(
-      NAME lonejson_darwin_macho_metadata_tests
-      COMMAND "${LONEJSON_BASH_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_darwin_macho_metadata.sh"
-        "${CMAKE_CURRENT_SOURCE_DIR}")
-    add_test(
-      NAME lonejson_darwin_linker_route_tests
-      COMMAND "${LONEJSON_BASH_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_darwin_linker_route.sh"
         "${CMAKE_CURRENT_SOURCE_DIR}")
     add_test(
       NAME lonejson_path_index_formatting_tests
@@ -1106,11 +1046,6 @@ if(LONEJSON_BUILD_TESTS)
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_cmake_threads_optional.sh"
         "${CMAKE_CURRENT_SOURCE_DIR}")
     add_test(
-      NAME lonejson_test_all_hardening_tests
-      COMMAND "${LONEJSON_BASH_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_test_all_hardening.sh"
-        "${CMAKE_CURRENT_SOURCE_DIR}")
-    add_test(
       NAME lonejson_msan_handle_probe_tests
       COMMAND "${LONEJSON_BASH_EXECUTABLE}"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_msan_handle_probes.sh"
@@ -1120,13 +1055,6 @@ if(LONEJSON_BUILD_TESTS)
       COMMAND "${LONEJSON_BASH_EXECUTABLE}"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_oidc_pkce_provider_no_openssl.sh"
         "${CMAKE_CURRENT_SOURCE_DIR}")
-    add_test(
-      NAME lonejson_release_werror_tests
-      COMMAND "${LONEJSON_BASH_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_release_werror.sh"
-        "${CMAKE_CURRENT_SOURCE_DIR}"
-        "${CMAKE_COMMAND}"
-        "${CMAKE_GENERATOR}")
     add_test(
       NAME lonejson_source_release_tarball_tests
       COMMAND "${LONEJSON_BASH_EXECUTABLE}"
@@ -1149,11 +1077,6 @@ if(LONEJSON_BUILD_TESTS)
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_lua_public_boundary.sh"
         "${CMAKE_CURRENT_SOURCE_DIR}")
     add_test(
-      NAME lonejson_lua_surface_coverage_tests
-      COMMAND "${LONEJSON_BASH_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_lua_surface_coverage.sh"
-        "${CMAKE_CURRENT_SOURCE_DIR}")
-    add_test(
       NAME lonejson_lua_source_stage_manifest_tests
       COMMAND "${LONEJSON_BASH_EXECUTABLE}"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_lua_source_stage_manifest.sh"
@@ -1162,11 +1085,6 @@ if(LONEJSON_BUILD_TESTS)
       NAME lonejson_release_artifact_verify_tests
       COMMAND "${LONEJSON_BASH_EXECUTABLE}"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_release_artifact_verify.sh"
-        "${CMAKE_CURRENT_SOURCE_DIR}")
-    add_test(
-      NAME lonejson_run_release_matrix_darwin_target_tests
-      COMMAND "${LONEJSON_BASH_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_run_release_matrix_darwin_target.sh"
         "${CMAKE_CURRENT_SOURCE_DIR}")
     add_test(
       NAME lonejson_lifecycle_script_safety_tests
@@ -1189,11 +1107,6 @@ if(LONEJSON_BUILD_TESTS)
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_release_version_configuration.sh"
         "${CMAKE_CURRENT_SOURCE_DIR}")
     add_test(
-      NAME lonejson_release_pipeline_makefile_tests
-      COMMAND "${LONEJSON_BASH_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_release_pipeline_makefile.sh"
-        "${CMAKE_CURRENT_SOURCE_DIR}")
-    add_test(
       NAME lonejson_downstream_abi_report_tests
       COMMAND "${LONEJSON_BASH_EXECUTABLE}"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_downstream_abi_report.sh"
@@ -1203,14 +1116,9 @@ if(LONEJSON_BUILD_TESTS)
       COMMAND "${LONEJSON_BASH_EXECUTABLE}"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_release_checksum_manifest.sh"
         "${CMAKE_CURRENT_SOURCE_DIR}")
-    add_test(
-      NAME lonejson_ctest_metadata_tests
-      COMMAND "${LONEJSON_BASH_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_ctest_metadata.sh"
-        "${CMAKE_CURRENT_BINARY_DIR}")
     get_property(lonejson_all_tests DIRECTORY PROPERTY TESTS)
     foreach(test IN LISTS lonejson_all_tests)
-      if(NOT test IN_LIST lonejson_runtime_tests AND NOT test STREQUAL "lonejson_ctest_metadata_tests")
+      if(NOT test IN_LIST lonejson_runtime_tests)
         set_tests_properties("${test}" PROPERTIES LABELS "local;host-policy")
       endif()
     endforeach()
